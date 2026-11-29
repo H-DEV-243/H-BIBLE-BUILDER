@@ -1,43 +1,38 @@
-name: 🚀 Play Store — Gestion & Mise en production
+name: 🚀 Play Store — Gestion des versions et mise en production
 
-run-name: "Play Store · ${{ inputs.action }}${{ inputs.version_code && format(' · code {0}', inputs.version_code) || '' }}${{ inputs.dry_run && ' · simulation' || '' }}"
+run-name: "Play Store · ${{ inputs.action == 'list_versions' && 'Lister les 5 dernières versions' || inputs.action == 'promote_to_prod' && 'Envoyer en production' || inputs.action == 'rollout_100' && 'Passer à 100 %' || 'Arrêter le déploiement' }}${{ inputs.version_code && format(' · code {0}', inputs.version_code) || '' }}${{ inputs.dry_run && ' · simulation' || '' }}"
 
 on:
   workflow_dispatch:
     inputs:
       action:
-        description: "🎯 Choisis l'action : list_versions = voir les 5 dernières versions | promote_to_prod = mettre en production | notify_users = notifier les utilisateurs | rollout_100 = passer à 100% | halt = arrêter"
+        description: "🎯 Action : list_versions = voir les 5 dernières versions | promote_to_prod = envoyer en production | rollout_100 = passer à 100 % | halt = arrêter"
         type: choice
         default: list_versions
         options:
           - list_versions
           - promote_to_prod
-          - notify_users
           - rollout_100
           - halt
       version_code:
-        description: "🔢 promote_to_prod : le versionCode choisi (ex. 10095). Vide = prend la toute dernière sur internal"
+        description: "🔢 Code de version (ex. 10095) pour promote_to_prod (laisser vide = dernière version sur internal)"
         type: string
         required: false
       release_notes:
-        description: "💬 Commentaires / Nouveautés de la version (500 caractères max)"
+        description: "💬 Commentaires / Nouveautés de la version (500 caractères maximum)"
         type: string
         required: false
       rollout_percent:
-        description: "🚦 Part des utilisateurs en production (100 = tout le monde)"
+        description: "🚦 Pourcentage d'utilisateurs en production (100 = tout le monde)"
         type: choice
         default: '100'
         options: ['100', '50', '20', '10', '5']
-      send_push_notification:
-        description: "🔔 Envoyer aussi une notification push Firebase à tous les utilisateurs après mise en production"
-        type: boolean
-        default: true
       dry_run:
-        description: "🧪 Mode simulation (vérifie tout sans rien modifier)"
+        description: "🧪 Mode simulation (vérifie tout sans rien modifier sur Google Play)"
         type: boolean
         default: false
       confirm_production:
-        description: "🔐 Sécurité : tape PUBLIER pour envoyer réellement en production (inutile pour list_versions ou simulation)"
+        description: "🔐 Confirmation : tape PUBLIER pour envoyer réellement en production"
         type: string
         required: false
 
@@ -52,21 +47,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  run:
-    name: 🛠️ ${{ inputs.action }}
+  execution:
+    name: 🛠️ Traitement de la demande
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - name: Récupérer les fichiers du dépôt
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Installer Python 3.12
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Installer les dépendances
-        run: pip install --quiet google-api-python-client google-auth firebase-admin
+      - name: Installer les outils Google Play
+        run: pip install --quiet google-api-python-client google-auth
 
-      - name: Vérifier les paramètres
+      - name: Vérifier les informations saisies
         env:
           ACTION: ${{ inputs.action }}
           CODE: ${{ inputs.version_code }}
@@ -78,26 +75,24 @@ jobs:
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
 
-          [ "$HAS_PLAY" = "true" ] || fail "Secret PLAY_STORE_JSON manquant."
-          [ ${#NOTES} -le 500 ] || fail "Les commentaires dépassent 500 caractères (${#NOTES})."
+          [ "$HAS_PLAY" = "true" ] || fail "La clé secrète PLAY_STORE_JSON est manquante dans les paramètres du dépôt."
+          [ ${#NOTES} -le 500 ] || fail "Les commentaires dépassent 500 caractères (${#NOTES} caractères)."
 
           if [ -n "$CODE" ] && ! echo "$CODE" | grep -Eq '^[0-9]+$'; then
-            fail "Le versionCode « $CODE » doit contenir uniquement des chiffres."
+            fail "Le code de version « $CODE » doit contenir uniquement des chiffres."
           fi
 
           if [ "$ACTION" = "promote_to_prod" ] && [ "$DRY_RUN" != "true" ]; then
-            [ "$CONFIRM" = "PUBLIER" ] || fail "Pour mettre en production, tape exactement PUBLIER dans confirm_production."
+            [ "$CONFIRM" = "PUBLIER" ] || fail "Pour publier en production, tape exactement PUBLIER dans confirm_production."
           fi
 
-      - name: Exécuter l'action
+      - name: Exécuter l'action sur Google Play
         env:
           PLAY_STORE_JSON: ${{ secrets.PLAY_STORE_JSON }}
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           ACTION: ${{ inputs.action }}
           CODE: ${{ inputs.version_code }}
           NOTES: ${{ inputs.release_notes }}
           PCT: ${{ inputs.rollout_percent }}
-          PUSH: ${{ inputs.send_push_notification }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
@@ -130,21 +125,7 @@ jobs:
                 --fraction "$FRACTION" \
                 "${DRY[@]}"
 
-              if [ "$PUSH" = "true" ] && [ "$DRY_RUN" != "true" ] && [ -n "${FIREBASE_SERVICE_ACCOUNT:-}" ]; then
-                BODY_MSG="${NOTES:-Une nouvelle mise à jour de H-BIBLE est disponible sur Google Play !}"
-                python scripts/notify_update.py --body "$BODY_MSG"
-              fi
-
               python scripts/play_tracks.py list
-              ;;
-
-            notify_users)
-              if [ "$DRY_RUN" = "true" ]; then
-                echo "🧪 Simulation notification : ${NOTES:-Mise à jour disponible !}"
-              else
-                BODY_MSG="${NOTES:-Une nouvelle mise à jour de H-BIBLE est disponible sur Google Play !}"
-                python scripts/notify_update.py --body "$BODY_MSG"
-              fi
               ;;
 
             rollout_100)
