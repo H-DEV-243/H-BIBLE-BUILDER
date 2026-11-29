@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Génère ou met à jour PLAY_LIBRARY.md avec les versions présentes sur Google Play."""
+"""Génère ou met à jour PLAY_LIBRARY.md avec toutes les versions sur Google Play."""
 import json
 import os
 import sys
@@ -47,6 +47,7 @@ def main():
     name_by_code = {}
     status_by_code = {}
     library_codes = set()
+    bundle_details = {}
 
     try:
         tracks_res = svc.edits().tracks().list(packageName=PKG, editId=eid).execute()
@@ -63,12 +64,22 @@ def main():
 
         for key, call in (("bundles", svc.edits().bundles()), ("apks", svc.edits().apks())):
             try:
-                res = call.list(packageName=PKG, editId=eid).execute()
-                for item in res.get(key, []):
-                    if "versionCode" in item:
-                        library_codes.add(int(item["versionCode"]))
-            except HttpError:
-                pass
+                page_token = None
+                while True:
+                    kwargs = {"packageName": PKG, "editId": eid}
+                    if page_token:
+                        kwargs["pageToken"] = page_token
+                    res = call.list(**kwargs).execute()
+                    for item in res.get(key, []):
+                        if "versionCode" in item:
+                            c_int = int(item["versionCode"])
+                            library_codes.add(c_int)
+                            bundle_details[c_int] = item
+                    page_token = res.get("nextPageToken")
+                    if not page_token:
+                        break
+            except HttpError as e:
+                print(f"::warning::Impossible de lister {key} : {e}", file=sys.stderr)
     finally:
         try:
             svc.edits().delete(packageName=PKG, editId=eid).execute()
@@ -81,7 +92,7 @@ def main():
     lines = [
         f"# 📚 Bibliothèque & Versions Google Play — `{PKG}`",
         "",
-        f"> Dernière vérification : **{now_utc}**",
+        f"> Dernière vérification : **{now_utc}** · Total : **{len(all_codes)}** version(s)",
         "",
         "| N° | Code de version (`versionCode`) | Nom de version | Piste(s) | État |",
         "|---|---|---|---|---|",
@@ -91,14 +102,21 @@ def main():
         lines.append("| — | Aucune version trouvée | — | — | — |")
     else:
         for idx, code in enumerate(all_codes, start=1):
-            pistes = ", ".join(sorted(set(track_by_code.get(code, [])))) or "Bibliothèque (hors piste)"
-            nom = name_by_code.get(code, "—")
-            etat = status_by_code.get(code, "présent")
+            pistes_list = sorted(set(track_by_code.get(code, [])))
+            if "internal" in pistes_list:
+                pistes_list.remove("internal")
+                pistes_list.insert(0, "internal")
+            pistes = ", ".join(pistes_list) if pistes_list else "Bibliothèque (hors piste)"
+
+            nom = name_by_code.get(code)
+            if not nom and code in bundle_details:
+                nom = bundle_details[code].get("versionName") or "—"
+            nom = nom or "—"
+            etat = status_by_code.get(code, "dans la bibliothèque")
             lines.append(f"| #{idx} | **`{code}`** | {nom} | {pistes} | `{etat}` |")
 
     content = "\n".join(lines) + "\n"
 
-    # Compare le contenu (en ignorant la ligne de date) pour savoir s'il y a un vrai changement
     def strip_date(txt):
         return "\n".join(line for line in txt.splitlines() if not line.startswith("> Dernière vérification"))
 
