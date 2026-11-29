@@ -181,10 +181,15 @@ def cmd_promote(svc, a):
     new_rel = {k: v for k, v in new_rel.items() if v not in (None, [])}
 
     dst_track = get_track(svc, eid, a.dst, required=False)
-    existing_rels = [
-        r for r in dst_track.get("releases", [])
-        if not set(r.get("versionCodes", [])).intersection(codes_to_move)
-    ]
+    existing_rels = []
+    for r in dst_track.get("releases", []):
+        # Évite d'avoir le même versionCode en double
+        if set(r.get("versionCodes", [])).intersection(codes_to_move):
+            continue
+        # Google Play n'autorise qu'une seule release "completed" par piste
+        if a.status == "completed" and r.get("status") == "completed":
+            continue
+        existing_rels.append(r)
 
     svc.edits().tracks().update(
         packageName=PKG,
