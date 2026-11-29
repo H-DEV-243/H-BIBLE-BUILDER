@@ -15,7 +15,7 @@ on:
           - "Passer à 100 %"
           - "Arrêter le déploiement"
       release_notes:
-        description: "💬 Commentaires / Nouveautés de la version (500 caractères maximum)"
+        description: "💬 Commentaires / Nouveautés de la version (vide = Correction des bugs et amélioration des performances)"
         type: string
         required: false
       rollout_percent:
@@ -89,6 +89,8 @@ jobs:
           DRY=()
           if [ "$DRY_RUN" = "true" ]; then DRY=(--dry-run); fi
 
+          FINAL_NOTES="${NOTES:-Correction des bugs et amélioration des performances}"
+
           case "$ACTION" in
             "Envoyer la dernière version interne en production")
               STATUS="completed"
@@ -101,7 +103,7 @@ jobs:
               python scripts/play_tracks.py promote \
                 --from internal \
                 --to production \
-                --notes "$NOTES" \
+                --notes "$FINAL_NOTES" \
                 --priority 5 \
                 --status "$STATUS" \
                 --fraction "$FRACTION" \
