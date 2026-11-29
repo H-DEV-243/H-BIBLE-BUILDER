@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gestion des versions Google Play pour H-BIBLE (internal -> production)."""
+"""Outil de gestion des versions Google Play pour H-BIBLE."""
 import argparse
 import json
 import os
@@ -32,11 +32,11 @@ def summary(text):
 def service():
     raw = os.environ.get("PLAY_STORE_JSON")
     if not raw:
-        die("PLAY_STORE_JSON est absent.")
+        die("La clé secrète PLAY_STORE_JSON est absente.")
     try:
         info = json.loads(raw)
     except ValueError:
-        die("PLAY_STORE_JSON n'est pas un JSON valide.")
+        die("La clé secrète PLAY_STORE_JSON n'est pas un JSON valide.")
     creds = service_account.Credentials.from_service_account_info(info, scopes=SCOPES)
     return build("androidpublisher", "v3", credentials=creds, cache_discovery=False)
 
@@ -55,11 +55,11 @@ def drop_edit(svc, eid):
 def finish(svc, eid, dry):
     if dry:
         drop_edit(svc, eid)
-        log("🧪 Simulation : aucune modification enregistrée.")
-        summary("> 🧪 **Simulation** : rien n'a été modifié sur Google Play.")
+        log("🧪 Mode simulation : aucune modification n'a été enregistrée sur Google Play.")
+        summary("> 🧪 **Mode simulation** : aucune modification n'a été enregistrée sur Google Play.")
     else:
         svc.edits().commit(packageName=PKG, editId=eid).execute()
-        log("✅ Modification enregistrée sur Google Play.")
+        log("✅ Modification enregistrée avec succès sur Google Play.")
 
 
 def get_track(svc, eid, name, required=True):
@@ -79,7 +79,6 @@ def top_code(release):
 
 
 def cmd_list(svc, a):
-    """Liste les 5 dernières versions sur internal + l'état de production."""
     eid = new_edit(svc)
     try:
         internal = get_track(svc, eid, "internal", required=False)
@@ -90,9 +89,9 @@ def cmd_list(svc, a):
     rels = sorted(internal.get("releases", []), key=top_code, reverse=True)[:5]
 
     lines = [
-        f"### 📋 5 dernières versions sur `internal` — `{PKG}`",
+        f"### 📋 Les 5 dernières versions sur `internal` — `{PKG}`",
         "",
-        "| Choix | `versionCode` (à copier) | Nom de version | Statut |",
+        "| N° | Code de version (`versionCode`) | Nom de version | État |",
         "|---|---|---|---|",
     ]
     if not rels:
@@ -104,13 +103,13 @@ def cmd_list(svc, a):
             status = r.get("status", "?")
             lines.append(f"| #{idx} | **`{codes}`** | {name} | `{status}` |")
 
-    lines += ["", "### 🌍 État actuel de `production`", ""]
+    lines += ["", "### 🌍 État actuel de la piste `production`", ""]
     prod_rels = prod.get("releases", [])
     if not prod_rels:
-        lines.append("_Aucune version en production pour le moment._")
+        lines.append("_Aucune version n'est actuellement en production._")
     else:
         lines += [
-            "| `versionCode` | Nom de version | Statut | Déploiement |",
+            "| Code de version (`versionCode`) | Nom de version | État | Déploiement |",
             "|---|---|---|---|",
         ]
         for r in prod_rels:
@@ -159,12 +158,11 @@ def cmd_promote(svc, a):
 
     if not src:
         drop_edit(svc, eid)
-        cible = f" avec le versionCode {a.code}" if a.code else ""
-        die(f"Aucune version trouvée sur « {a.src} »{cible}.")
+        cible = f" avec le code de version {a.code}" if a.code else ""
+        die(f"Aucune version trouvée sur la piste « {a.src} »{cible}.")
 
     codes_to_move = [str(a.code)] if a.code else list(src["versionCodes"])
 
-    # Commentaires / nouveautés personnalisés (fr-FR)
     if a.notes and a.notes.strip():
         release_notes = [{"language": "fr-FR", "text": a.notes.strip()[:500]}]
     else:
@@ -175,7 +173,6 @@ def cmd_promote(svc, a):
         "versionCodes": codes_to_move,
         "status": a.status,
         "releaseNotes": release_notes,
-        # Priorité 5 = déclenche l'alerte immédiate Google Play In-App Update chez les utilisateurs
         "inAppUpdatePriority": a.priority,
     }
     if a.status == "inProgress":
@@ -199,10 +196,10 @@ def cmd_promote(svc, a):
 
     pct = f" ({round(a.fraction * 100, 2):g} %)" if a.status == "inProgress" else " (100 %)"
     msg = (
-        f"🚀 **Version code `{', '.join(codes_to_move)}`** ({src.get('name') or 'sans nom'}) "
-        f"envoyée de **`{a.src}`** vers **`{a.dst}`**{pct}\n"
-        f"- Priorité mise à jour in-app : **{a.priority}/5**\n"
-        f"- Commentaires : {a.notes.strip() if a.notes else '_(conservés depuis internal)_'}"
+        f"🚀 **Code de version `{', '.join(codes_to_move)}`** ({src.get('name') or 'sans nom'}) "
+        f"envoyé de **`{a.src}`** vers **`{a.dst}`**{pct}\n"
+        f"- Priorité de mise à jour dans l'application : **{a.priority}/5**\n"
+        f"- Commentaires enregistrés : {a.notes.strip() if a.notes else '_(repris depuis internal)_'}"
     )
     log(msg)
     summary(msg)
@@ -214,7 +211,7 @@ def cmd_rollout(svc, a):
     rel = next((r for r in track.get("releases", []) if r.get("status") == "inProgress"), None)
     if not rel:
         drop_edit(svc, eid)
-        die(f"Aucun déploiement progressif en cours sur « {a.track} ».")
+        die(f"Aucun déploiement progressif en cours sur la piste « {a.track} ».")
     if a.fraction >= 1:
         rel["status"] = "completed"
         rel.pop("userFraction", None)
@@ -224,7 +221,7 @@ def cmd_rollout(svc, a):
         after = f"{round(a.fraction * 100, 2):g} %"
     svc.edits().tracks().update(packageName=PKG, editId=eid, track=a.track, body=track).execute()
     finish(svc, eid, a.dry_run)
-    msg = f"🚦 **{a.track}** (code {', '.join(rel['versionCodes'])}) passé à **{after}**"
+    msg = f"🚦 Déploiement sur **`{a.track}`** (code `{', '.join(rel['versionCodes'])}`) passé à **{after}**."
     log(msg)
     summary(msg)
 
@@ -235,11 +232,11 @@ def cmd_halt(svc, a):
     rel = next((r for r in track.get("releases", []) if r.get("status") == "inProgress"), None)
     if not rel:
         drop_edit(svc, eid)
-        die(f"Aucun déploiement en cours à arrêter sur « {a.track} ».")
+        die(f"Aucun déploiement progressif en cours à arrêter sur la piste « {a.track} ».")
     rel["status"] = "halted"
     svc.edits().tracks().update(packageName=PKG, editId=eid, track=a.track, body=track).execute()
     finish(svc, eid, a.dry_run)
-    msg = f"⛔ Déploiement arrêté sur **{a.track}** (code {', '.join(rel['versionCodes'])})."
+    msg = f"⛔ Déploiement arrêté sur **`{a.track}`** (code `{', '.join(rel['versionCodes'])}`)."
     log(msg)
     summary(msg)
 
