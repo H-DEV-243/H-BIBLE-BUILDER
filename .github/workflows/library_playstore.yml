@@ -1,0 +1,59 @@
+name: 📚 Play Store — Bibliothèque & Mise à jour MD
+
+run-name: "Bibliothèque Play Store · Mise à jour de la liste"
+
+on:
+  workflow_dispatch:
+
+env:
+  PACKAGE_NAME: com.h.h_bible
+
+permissions:
+  contents: write
+
+concurrency:
+  group: play-store-library-md
+  cancel-in-progress: false
+
+jobs:
+  update-library-md:
+    name: 📋 Mettre à jour la liste des versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Récupérer les fichiers du dépôt
+        uses: actions/checkout@v4
+
+      - name: Installer Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Installer les outils Google Play
+        run: pip install --quiet google-api-python-client google-auth
+
+      - name: Vérifier la clé secrète Google Play
+        env:
+          HAS_PLAY: ${{ secrets.PLAY_STORE_JSON != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_PLAY" != "true" ]; then
+            echo "::error::La clé secrète PLAY_STORE_JSON est manquante."
+            exit 1
+          fi
+
+      - name: Générer et vérifier la liste des versions
+        id: generate
+        env:
+          PLAY_STORE_JSON: ${{ secrets.PLAY_STORE_JSON }}
+        run: python scripts/library_md.py
+
+      - name: Enregistrer la mise à jour dans le dépôt si une version a été ajoutée
+        if: steps.generate.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PLAY_LIBRARY.md
+          git commit -m "chore: mise à jour de PLAY_LIBRARY.md"
+          git push
