@@ -1,0 +1,48 @@
+name: "Ranger la combinaison validée dans maj-stable"
+
+# Copie pubspec.yaml et pubspec.lock de la variante A (testée, compile) dans la branche maj-stable de H_BIBLE.
+# Ne touche ni à main, ni à Google Play.
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/maj_promote.yml'
+      - 'maj_promote.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Récupérer maj-stable
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'maj-stable'
+          path: stable
+
+      - name: Récupérer maj-results
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'maj-results'
+          path: results
+
+      - name: Copier et pousser
+        run: |
+          set -e
+          cp results/ci-results/a_pubspec.yaml stable/pubspec.yaml
+          cp results/ci-results/a_pubspec.lock stable/pubspec.lock
+          cd stable
+          git config user.name "Hans Hugo Mbaya"
+          git config user.email "hans-hugo.mbaya@hmbtech.dev"
+          git add pubspec.yaml pubspec.lock
+          git commit -m "deps: tous les plugins à jour (home_widget gardé en 0.9.x, la 0.10.0 ne compile pas) - testé avec Flutter 3.50.1"
+          git push origin HEAD:maj-stable
