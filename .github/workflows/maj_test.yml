@@ -1,7 +1,7 @@
 name: "Test mise à jour Flutter (aucune publication sur Google Play)"
 
 # Ce workflow ne s'exécute que sur la branche maj-test.
-# Il compile la branche maj-stable de H_BIBLE avec Flutter 3.50.1, SANS rien envoyer sur Google Play,
+# Il compile la branche maj-stable de H_BIBLE avec Flutter 3.50.1 et Java 21, SANS rien envoyer sur Google Play,
 # puis dépose les journaux dans la branche maj-results du dépôt privé H_BIBLE.
 
 on:
@@ -19,7 +19,7 @@ jobs:
   test:
     name: Compilation de test
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
 
     steps:
       - name: Récupérer le dépôt du builder
@@ -35,11 +35,11 @@ jobs:
           ref: 'maj-stable'
           path: app
 
-      - name: Installer Java 17
+      - name: Installer Java 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Installer Flutter 3.50.1
         uses: subosito/flutter-action@v2
@@ -60,33 +60,41 @@ jobs:
         working-directory: app
         run: python3 scripts/compress_to_bin.py
 
-      - name: Phase 1 - Flutter 3.50.1 avec les plugins actuels (sans les changer)
+      - name: Variante A - tous les plugins à jour SAUF home_widget (reste en 0.9.x), réglages Glance conservés
         working-directory: app
         run: |
           mkdir -p ../res
-          flutter --version > ../res/00_flutter_version.txt 2>&1
           set +e
-          flutter pub get > ../res/p1_pubget.log 2>&1
-          echo "p1_pubget_exit=$?" > ../res/p1_status.txt
-          flutter build appbundle --release --obfuscate --split-debug-info=build/dbg --build-name=1.16.29 --build-number=20001 > ../res/p1_build.log 2>&1
-          echo "p1_build_exit=$?" >> ../res/p1_status.txt
+          java -version > ../res/00_java_version.txt 2>&1
+          flutter --version > ../res/00_flutter_version.txt 2>&1
+          flutter pub upgrade --major-versions > ../res/a_upgrade.log 2>&1
+          sed -i 's/^\(\s*home_widget:\).*/\1 ^0.9.1/' pubspec.yaml
+          grep -n "home_widget" pubspec.yaml > ../res/a_homewidget_line.txt
+          flutter pub get > ../res/a_pubget.log 2>&1
+          echo "a_pubget_exit=$?" > ../res/a_status.txt
+          cp pubspec.yaml ../res/a_pubspec.yaml
+          cp pubspec.lock ../res/a_pubspec.lock
+          flutter build appbundle --release --obfuscate --split-debug-info=build/dbg --build-name=1.16.29 --build-number=20003 > ../res/a_build.log 2>&1
+          echo "a_build_exit=$?" >> ../res/a_status.txt
           exit 0
 
-      - name: Phase 2 - Tous les plugins à jour (dernières versions majeures)
+      - name: Variante B - TOUT à jour, home_widget 0.10, sans les versions Glance/WorkManager forcées
         working-directory: app
         run: |
           set +e
-          cp pubspec.yaml ../res/pubspec_before.yaml
-          cp pubspec.lock ../res/pubspec_before.lock
-          flutter pub upgrade --major-versions > ../res/p2_upgrade.log 2>&1
-          echo "p2_upgrade_exit=$?" > ../res/p2_status.txt
-          cp pubspec.yaml ../res/pubspec_after.yaml
-          cp pubspec.lock ../res/pubspec_after.lock
-          flutter pub outdated > ../res/p2_outdated.log 2>&1
-          flutter analyze --no-pub > ../res/p2_analyze.log 2>&1
-          echo "p2_analyze_exit=$?" >> ../res/p2_status.txt
-          flutter build appbundle --release --obfuscate --split-debug-info=build/dbg --build-name=1.16.29 --build-number=20002 > ../res/p2_build.log 2>&1
-          echo "p2_build_exit=$?" >> ../res/p2_status.txt
+          git checkout -- pubspec.yaml pubspec.lock
+          python3 - <<'PYEOF'
+          p = 'android/app/build.gradle.kts'
+          s = open(p, encoding='utf-8').read()
+          i = s.index('configurations.all {')
+          open(p, 'w', encoding='utf-8').write(s[:i])
+          PYEOF
+          flutter pub upgrade --major-versions > ../res/b_upgrade.log 2>&1
+          echo "b_upgrade_exit=$?" > ../res/b_status.txt
+          cp pubspec.yaml ../res/b_pubspec.yaml
+          cp pubspec.lock ../res/b_pubspec.lock
+          flutter build appbundle --release --obfuscate --split-debug-info=build/dbg --build-name=1.16.29 --build-number=20004 > ../res/b_build.log 2>&1
+          echo "b_build_exit=$?" >> ../res/b_status.txt
           exit 0
 
       - name: Envoyer les résultats dans le dépôt privé (branche maj-results)
@@ -97,13 +105,13 @@ jobs:
           git config user.name "h-ci"
           git config user.email "ci@hmbtech.dev"
           mkdir -p /tmp/out
-          for f in ../res/*.log; do tail -n 3000 "$f" > "/tmp/out/$(basename "$f")"; done
+          for f in ../res/*.log; do tail -n 1500 "$f" > "/tmp/out/$(basename "$f")"; done
           cp ../res/*.txt ../res/*.yaml ../res/*.lock /tmp/out/ 2>/dev/null
           git checkout -B maj-results
           rm -rf ci-results && mkdir ci-results
           cp /tmp/out/* ci-results/
           git add -f ci-results
-          git commit -m "ci: résultats du test Flutter 3.50.1 (run ${{ github.run_number }})"
+          git commit -m "ci: résultats du test Flutter 3.50.1 / Java 21 (run ${{ github.run_number }})"
           git push -f origin maj-results
           echo "push_exit=$?" > ../res/push_status.txt
           cat ../res/push_status.txt
