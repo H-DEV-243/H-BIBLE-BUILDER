@@ -1,0 +1,124 @@
+name: "Test mise à jour Flutter (aucune publication sur Google Play)"
+
+# Ce workflow ne s'exécute que sur la branche maj-test.
+# Il compile la branche maj-stable de H_BIBLE avec Flutter 3.50.1, SANS rien envoyer sur Google Play,
+# puis dépose les journaux dans la branche maj-results du dépôt privé H_BIBLE.
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/maj_test.yml'
+      - 'maj_trigger.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Compilation de test
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Récupérer le dépôt du builder
+        uses: actions/checkout@v4
+        with:
+          path: builder
+
+      - name: Récupérer le code privé (branche maj-stable)
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'maj-stable'
+          path: app
+
+      - name: Installer Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Installer Flutter 3.50.1
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.1'
+
+      - name: Clés de signature (pour compiler en release, rien n'est publié)
+        working-directory: app
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android/app/upload-keystore.jks
+          echo "storePassword=${{ secrets.ANDROID_STORE_PASSWORD }}" > android/key.properties
+          echo "keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}" >> android/key.properties
+          echo "keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}" >> android/key.properties
+          echo "storeFile=upload-keystore.jks" >> android/key.properties
+
+      - name: Générer les bases binaires
+        working-directory: app
+        run: python3 scripts/compress_to_bin.py
+
+      - name: Phase 1 - Flutter 3.50.1 avec les plugins actuels (sans les changer)
+        working-directory: app
+        run: |
+          mkdir -p ../res
+          flutter --version > ../res/00_flutter_version.txt 2>&1
+          set +e
+          flutter pub get > ../res/p1_pubget.log 2>&1
+          echo "p1_pubget_exit=$?" > ../res/p1_status.txt
+          flutter build appbundle --release --obfuscate --split-debug-info=build/dbg --build-name=1.16.29 --build-number=20001 > ../res/p1_build.log 2>&1
+          echo "p1_build_exit=$?" >> ../res/p1_status.txt
+          exit 0
+
+      - name: Phase 2 - Tous les plugins à jour (dernières versions majeures)
+        working-directory: app
+        run: |
+          set +e
+          cp pubspec.yaml ../res/pubspec_before.yaml
+          cp pubspec.lock ../res/pubspec_before.lock
+          flutter pub upgrade --major-versions > ../res/p2_upgrade.log 2>&1
+          echo "p2_upgrade_exit=$?" > ../res/p2_status.txt
+          cp pubspec.yaml ../res/pubspec_after.yaml
+          cp pubspec.lock ../res/pubspec_after.lock
+          flutter pub outdated > ../res/p2_outdated.log 2>&1
+          flutter analyze --no-pub > ../res/p2_analyze.log 2>&1
+          echo "p2_analyze_exit=$?" >> ../res/p2_status.txt
+          flutter build appbundle --release --obfuscate --split-debug-info=build/dbg --build-name=1.16.29 --build-number=20002 > ../res/p2_build.log 2>&1
+          echo "p2_build_exit=$?" >> ../res/p2_status.txt
+          exit 0
+
+      - name: Envoyer les résultats dans le dépôt privé (branche maj-results)
+        if: always()
+        working-directory: app
+        run: |
+          set +e
+          git config user.name "h-ci"
+          git config user.email "ci@hmbtech.dev"
+          mkdir -p /tmp/out
+          for f in ../res/*.log; do tail -n 3000 "$f" > "/tmp/out/$(basename "$f")"; done
+          cp ../res/*.txt ../res/*.yaml ../res/*.lock /tmp/out/ 2>/dev/null
+          git checkout -B maj-results
+          rm -rf ci-results && mkdir ci-results
+          cp /tmp/out/* ci-results/
+          git add -f ci-results
+          git commit -m "ci: résultats du test Flutter 3.50.1 (run ${{ github.run_number }})"
+          git push -f origin maj-results
+          echo "push_exit=$?" > ../res/push_status.txt
+          cat ../res/push_status.txt
+
+      - name: Repli - statuts seulement dans le builder si le dépôt privé refuse l'écriture
+        if: always()
+        working-directory: builder
+        run: |
+          set +e
+          if grep -q "push_exit=0" ../res/push_status.txt 2>/dev/null; then echo "Résultats envoyés dans le dépôt privé."; exit 0; fi
+          git config user.name "h-ci"
+          git config user.email "ci@hmbtech.dev"
+          git checkout -B maj-results-status
+          mkdir -p results
+          cp ../res/*status.txt ../res/00_flutter_version.txt results/ 2>/dev/null
+          git add results
+          git commit -m "ci: statuts du test (run ${{ github.run_number }})"
+          git push -f origin maj-results-status
