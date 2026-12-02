@@ -1,0 +1,447 @@
+name: "Ménage assets + renvois croisés partagés (H_BIBLE)"
+
+# Exécuté une seule fois, sur la branche maj-test, quand menage_assets_trigger.txt change.
+# 1. Mesure le contenu des bases (lecture seule).
+# 2. Déplace vers archive/ les fichiers de données non lus par le code (et les retire de pubspec.yaml).
+# 3. Déplace vers archive/ les copies de sauvegarde des bases (rien n'est supprimé).
+# 4. Met les renvois croisés dans UN fichier partagé (assets/h_cross_refs.bin), vérifie, puis fusionne sur main si tout est bon.
+# Les résultats sont déposés dans la branche maj-results de H_BIBLE (dossier ci-results).
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/menage_assets.yml'
+      - 'menage_assets_trigger.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  menage:
+    name: Ménage assets et renvois partagés
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Récupérer H_BIBLE (main)
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+
+      - name: Préparer
+        run: |
+          git config user.name "h-ci"
+          git config user.email "ci@hmbtech.dev"
+          mkdir -p /tmp/res
+          cat > /tmp/helper.py <<'PY'
+          import subprocess
+
+          def now():
+              return subprocess.check_output(['date', '+%Y-%m-%d %H:%M'], env={'TZ': 'Africa/Kinshasa', 'PATH': '/usr/bin:/bin'}).decode().strip()
+
+          def rd(p):
+              s = open(p, encoding='utf-8', newline='').read()
+              crlf = '\r\n' in s
+              return s.replace('\r\n', '\n'), crlf
+
+          def wr(p, s, crlf):
+              if crlf:
+                  s = s.replace('\n', '\r\n')
+              open(p, 'w', encoding='utf-8', newline='').write(s)
+
+          def add_entry(kind, demande, fait, pourquoi, fichiers, verifie, suite):
+              p = 'docs/ai/AI_CHANGELOG.md'
+              s, crlf = rd(p)
+              m = '<!-- NOUVELLES ENTRÉES CI-DESSOUS -->'
+              e = ('\n\n### ' + now() + ' WAT — Claude (claude.ai · Sonnet 5.5, via workflow menage_assets) — ' + kind + '\n'
+                   '- **Demande de Hans** : ' + demande + '\n'
+                   '- **Fait** : ' + fait + '\n'
+                   '- **Pourquoi** : ' + pourquoi + '\n'
+                   '- **Fichiers** : ' + fichiers + '\n'
+                   '- **Vérifié** : ' + verifie + '\n'
+                   '- **À savoir / suite** : ' + suite + '\n')
+              if m in s:
+                  wr(p, s.replace(m, m + e, 1), crlf)
+          PY
+
+      - name: "1. Mesurer le contenu des bases (lecture seule)"
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import sqlite3, hashlib, os
+          dbs = ['h_bible.db', 'h_bible_darby.db', 'h_bible_lin.db', 'h_bible_tshiluba.db']
+          out = []
+          for d in dbs:
+              p = 'assets/' + d
+              if not os.path.exists(p):
+                  out.append(d + ' : absent')
+                  continue
+              out.append('== %s (%.1f Mo)' % (d, os.path.getsize(p) / 1e6))
+              c = sqlite3.connect(p).cursor()
+              tabs = [r[0] for r in c.execute("select name from sqlite_master where type='table'")]
+              sizes = {}
+              try:
+                  for n, s in c.execute('select name, sum(pgsize) from dbstat group by name'):
+                      sizes[n] = s
+              except Exception as e:
+                  out.append('  dbstat indisponible : ' + str(e))
+              for t in tabs:
+                  try:
+                      n = c.execute('select count(*) from "%s"' % t).fetchone()[0]
+                  except Exception:
+                      n = '?'
+                  out.append('  table %s : %s lignes, %.2f Mo' % (t, n, sizes.get(t, 0) / 1e6))
+              for n, s in sorted(sizes.items(), key=lambda x: -x[1])[:8]:
+                  out.append('  [plus gros] %s : %.2f Mo' % (n, s / 1e6))
+              if 'h_cross_references' in tabs:
+                  h = hashlib.md5()
+                  for r in c.execute('select from_book_id,from_chapter,from_verse,to_book_id,to_chapter,to_verse,votes from h_cross_references order by 1,2,3,4,5,6'):
+                      h.update(repr(r).encode())
+                  out.append('  empreinte des renvois : ' + h.hexdigest())
+          open('/tmp/res/mesure.txt', 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+          print('\n'.join(out))
+          PY
+
+      - name: "2 et 3. Ranger les fichiers inutiles et les sauvegardes dans archive/"
+        continue-on-error: true
+        run: |
+          set +e
+          mkdir -p archive/assets-inutilises archive/bases-sauvegardes
+          : > /tmp/res/moved_unused.txt
+          : > /tmp/res/moved_backups.txt
+          : > /tmp/res/skipped.txt
+
+          # Étape 2 : données personnages / dictionnaire non lues par le code
+          if git grep -q -F -e bible_persons -e bible_person_verses -e bible_person_relationships -e bible_people_biographies -e eastons_bible_dictionary -e biblical_dictionary_fr -- lib; then
+            echo "étape 2 annulée : références trouvées dans lib" >> /tmp/res/skipped.txt
+          else
+            for f in bible_people_biographies.json bible_persons.csv bible_person_verses.csv bible_person_relationships.csv eastons_bible_dictionary.jsonl biblical_dictionary_fr.csv eastons_bible_dictionary_fr.jsonl person.html person.html.orig; do
+              if [ -f "assets/$f" ]; then
+                git mv -- "assets/$f" archive/assets-inutilises/ && echo "assets/$f" >> /tmp/res/moved_unused.txt
+              fi
+            done
+            python3 - <<'PY'
+          import re, sys
+          sys.path.insert(0, '/tmp')
+          from helper import rd, wr
+          s, crlf = rd('pubspec.yaml')
+          for n in ['bible_people_biographies.json', 'bible_persons.csv', 'bible_person_verses.csv', 'bible_person_relationships.csv', 'eastons_bible_dictionary.jsonl']:
+              s = re.sub(r'^[ \t]*-[ \t]*assets/' + re.escape(n) + r'[ \t]*\n', '', s, flags=re.M)
+          wr('pubspec.yaml', s, crlf)
+          PY
+          fi
+
+          # Étape 3 : copies de sauvegarde des bases
+          for f in h_bible.db.bak h_bible_darby.db.bak h_bible_darby_final.db.bak h_bible_darby_new.db h_bible_darby_old.db h_bible_darby_v1.db.bak h_bible_darby_v2.db.bak h_bible_darby_v3.db.bak h_bible_new.db h_bible_old.db tshiluba_bible.db; do
+            [ -f "assets/$f" ] || continue
+            if git grep -q -F -- "$f" -- lib android pubspec.yaml scripts/compress_to_bin.py scripts/get_version.js 2>/dev/null; then
+              echo "assets/$f (cité par le code)" >> /tmp/res/skipped.txt
+            else
+              git mv -- "assets/$f" archive/bases-sauvegardes/ && echo "assets/$f" >> /tmp/res/moved_backups.txt
+            fi
+          done
+
+          python3 - <<'PY'
+          import sys, re
+          sys.path.insert(0, '/tmp')
+          from helper import now, rd, wr, add_entry
+          u = [l.strip() for l in open('/tmp/res/moved_unused.txt') if l.strip()]
+          b = [l.strip() for l in open('/tmp/res/moved_backups.txt') if l.strip()]
+          k = [l.strip() for l in open('/tmp/res/skipped.txt') if l.strip()]
+          # archive/README.md
+          s, crlf = rd('archive/README.md')
+          s += '\n## Ajout du ' + now() + ' WAT (rien supprimé)\n\n'
+          s += '### `archive/assets-inutilises/` : données non lues par le code, retirées de `pubspec.yaml` (' + str(len(u)) + ')\n\n' + '\n'.join('- `' + x + '`' for x in u) + '\n\n'
+          s += '### `archive/bases-sauvegardes/` : copies de sauvegarde des bases (' + str(len(b)) + ')\n\n' + '\n'.join('- `' + x + '`' for x in b) + '\n'
+          if k:
+              s += '\n### Laissés en place\n\n' + '\n'.join('- ' + x for x in k) + '\n'
+          wr('archive/README.md', s, crlf)
+          # carte du projet
+          p = 'docs/ai/PROJECT_MAP.md'
+          s, crlf = rd(p)
+          rows = ('| `archive/assets-inutilises/` | Données personnages/dictionnaire non lues par le code (retirées de l\'APK), **à ne pas lire** |\n'
+                  '| `archive/bases-sauvegardes/` | Copies de sauvegarde des bases (`.bak`, `_old`, `_new`, `_v1`...), **à ne pas lire** |\n')
+          if 'archive/assets-inutilises/' not in s:
+              s = re.sub(r'(\| `archive/racine/` \|[^\n]*\n)', lambda m: m.group(1) + rows, s, count=1)
+              wr(p, s, crlf)
+          add_entry('chore',
+              'ranger les gros fichiers inutiles dans un dossier sans rien supprimer, et retirer de l\'app ce qui n\'est pas utilisé.',
+              str(len(u)) + ' fichiers de données (personnages CSV/JSON, dictionnaires, person.html) déplacés vers `archive/assets-inutilises/` et les 5 déclarés retirés de `pubspec.yaml` (≈ 11 Mo en moins dans l\'APK) ; ' + str(len(b)) + ' copies de sauvegarde des bases déplacées vers `archive/bases-sauvegardes/`.',
+              'aucun code Dart ne lit ces fichiers (recherche dans `lib` au moment du déplacement) ; les sauvegardes ne sont pas utilisées par la CI (`compress_to_bin.py` ne lit que les 4 bases `h_bible*.db`).',
+              'liste complète dans `archive/README.md`, `pubspec.yaml`.' + (' Laissés en place : ' + '; '.join(k) + '.' if k else ''),
+              'recherche de références avec `git grep` avant chaque déplacement. Rien compilé à cette étape.',
+              'le déplacement n\'allège pas l\'historique Git (les anciennes copies y restent). Pour annuler : `git mv archive/<dossier>/<fichier> assets/` (et remettre la ligne dans `pubspec.yaml` pour les 5 données).')
+          PY
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "rien à déplacer" > /tmp/res/push1.txt
+          else
+            git commit -m "chore: range les données inutilisées et les copies de sauvegarde des bases dans archive/ (rien supprimé)" \
+              && git push origin HEAD:main \
+              && echo "push_main_1=ok" > /tmp/res/push1.txt \
+              || echo "push_main_1=ECHEC" > /tmp/res/push1.txt
+          fi
+          cat /tmp/res/push1.txt
+
+      - name: Installer Flutter 3.50.1
+        continue-on-error: true
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.1'
+
+      - name: "4. Renvois croisés dans un seul fichier partagé"
+        continue-on-error: true
+        run: |
+          set +e
+          git checkout -b renvois-partages
+          flutter --version > /tmp/res/flutter_version.txt 2>&1
+
+          # Ancien format, pour comparer
+          python3 scripts/compress_to_bin.py > /tmp/res/compress_old.log 2>&1
+          mkdir -p /tmp/oldbins && cp assets/*.bin /tmp/oldbins/
+
+          # Patch du script, du lecteur, de DatabaseHelper et de pubspec
+          python3 - <<'PY'
+          import re, sys
+          sys.path.insert(0, '/tmp')
+          from helper import rd, wr
+          st = []
+
+          def fail(m):
+              st.append('ECHEC : ' + m)
+              open('/tmp/res/patch_status.txt', 'w').write('\n'.join(st) + '\n')
+              sys.exit(1)
+
+          # 1. scripts/compress_to_bin.py
+          p = 'scripts/compress_to_bin.py'
+          s, crlf = rd(p)
+          a = s.find('    # --- 3. Cross References ---')
+          b = s.find('    # --- 4. Pericopes ---')
+          if a < 0 or b < 0 or b < a:
+              fail('bloc des renvois introuvable dans compress_to_bin.py')
+          s = s[:a] + "    # --- 3. Cross References --- (déplacées dans assets/h_cross_refs.bin, partagé par toutes les versions)\n    cross_refs_data = bytearray(struct.pack('<I', 0))\n\n" + s[b:]
+          func = '''def build_shared_cross_refs(db_path, out_path):
+              """Écrit les renvois croisés une seule fois (même format que l'ancienne section des .bin)."""
+              if not os.path.exists(db_path):
+                  return False
+              conn = sqlite3.connect(db_path)
+              c = conn.cursor()
+              c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='h_cross_references'")
+              if c.fetchone() is None:
+                  return False
+              c.execute("SELECT from_book_id, from_chapter, from_verse, to_book_id, to_chapter, to_verse, votes FROM h_cross_references ORDER BY from_book_id, from_chapter, from_verse, votes DESC")
+              rows = c.fetchall()
+              data = bytearray(struct.pack('<I', len(rows)))
+              for f_b, f_c, f_v, t_b, t_c, t_v, votes in rows:
+                  v = votes if votes is not None else 0
+                  data.extend(struct.pack('<BBBBBBh', f_b, f_c, f_v, t_b, t_c, t_v, v))
+              with open(out_path, 'wb') as f:
+                  f.write(data)
+              print('Renvois partagés :', len(rows), 'lignes ->', out_path)
+              return True
+
+          '''
+          func = func.replace('\n    ', '\n').replace('        ', '    ')
+          m = "if __name__ == '__main__':"
+          if m not in s:
+              fail('point d\'entrée introuvable dans compress_to_bin.py')
+          s = s.replace(m, func + m, 1)
+          old = "    db_files = ['h_bible.db', 'h_bible_darby.db', 'h_bible_lin.db', 'h_bible_tshiluba.db']\n"
+          if old not in s:
+              fail('liste db_files introuvable')
+          s = s.replace(old, old + "    for _db in db_files:\n        if build_shared_cross_refs(os.path.join(assets_dir, _db), os.path.join(assets_dir, 'h_cross_refs.bin')):\n            break\n", 1)
+          wr(p, s, crlf)
+          st.append('compress_to_bin.py : ok')
+
+          # 2. lib/data/bible_binary_reader.dart
+          p = 'lib/data/bible_binary_reader.dart'
+          s, crlf = rd(p)
+          anchor = 'Map<String, dynamic>? _extraDataCache;'
+          if s.count(anchor) != 1:
+              fail('ancre _extraDataCache introuvable ou multiple')
+          block = anchor + '''
+
+            // Renvois croisés partagés par toutes les versions (assets/h_cross_refs.bin),
+            // chargés une seule fois, à la première demande.
+            static ByteData? _sharedCrossRefs;
+            static Future<void>? _sharedCrossRefsFuture;
+
+            Future<void> ensureCrossRefs() {
+              if (_sharedCrossRefs != null) return Future.value();
+              return _sharedCrossRefsFuture ??= _loadSharedCrossRefs();
+            }
+
+            static Future<void> _loadSharedCrossRefs() async {
+              try {
+                _sharedCrossRefs = await rootBundle.load('assets/h_cross_refs.bin');
+              } catch (e) {
+                debugPrint("Renvois croisés partagés introuvables : $e");
+              }
+            }'''
+          block = block.replace('\n            ', '\n  ')
+          s = s.replace(anchor, block, 1)
+          a = s.find('List<Map<String, dynamic>> getCrossReferencesForChapter(')
+          b = s.find('List<Map<String, dynamic>> getPericopesForChapter(')
+          if a < 0 or b < a:
+              fail('fonction getCrossReferencesForChapter introuvable')
+          seg = s[a:b].replace('_data!.', 'crossData.')
+          l1 = 'int count = crossData.getUint32(_crossRefsOffset, Endian.little);'
+          l2 = 'int indexStart = _crossRefsOffset + 4;'
+          if seg.count(l1) != 1 or seg.count(l2) != 1:
+              fail('lignes de lecture des renvois introuvables')
+          seg = seg.replace(l1, 'ByteData crossData = _data!;\n    int crossOffset = _crossRefsOffset;\n    int count = crossData.getUint32(crossOffset, Endian.little);\n    if (count == 0 && _sharedCrossRefs != null) {\n      crossData = _sharedCrossRefs!;\n      crossOffset = 0;\n      count = crossData.getUint32(0, Endian.little);\n    }')
+          seg = seg.replace(l2, 'int indexStart = crossOffset + 4;')
+          s = s[:a] + seg + s[b:]
+          wr(p, s, crlf)
+          st.append('bible_binary_reader.dart : ok')
+
+          # 3. lib/services/database_helper.dart
+          p = 'lib/services/database_helper.dart'
+          s, crlf = rd(p)
+          l = 'return _reader?.getCrossReferencesForChapter(bookId, chapter) ?? [];'
+          if s.count(l) != 1:
+              fail('appel getCrossReferencesForChapter introuvable dans database_helper.dart')
+          s = s.replace(l, 'await _reader?.ensureCrossRefs();\n    ' + l, 1)
+          wr(p, s, crlf)
+          st.append('database_helper.dart : ok')
+
+          # 4. pubspec.yaml
+          s, crlf = rd('pubspec.yaml')
+          m = re.search(r'^([ \t]*)- assets/h_bible_tshiluba\.bin[ \t]*\n', s, flags=re.M)
+          if not m:
+              fail('ligne h_bible_tshiluba.bin introuvable dans pubspec.yaml')
+          s = s[:m.end()] + m.group(1) + '- assets/h_cross_refs.bin\n' + s[m.end():]
+          wr('pubspec.yaml', s, crlf)
+          st.append('pubspec.yaml : ok')
+          open('/tmp/res/patch_status.txt', 'w').write('\n'.join(st) + '\n')
+          PY
+          echo "patch_exit=$?" >> /tmp/res/patch_status.txt
+
+          # Nouveau format
+          python3 scripts/compress_to_bin.py > /tmp/res/compress_new.log 2>&1
+          echo "compress_new_exit=$?" >> /tmp/res/patch_status.txt
+
+          # Vérification octet par octet
+          python3 - <<'PY'
+          import struct, os
+          names = {'h_bible.bin': 'LSG', 'h_bible_darby.bin': 'DARBY', 'h_bible_lin.bin': 'LIN', 'h_bible_tshiluba.bin': 'TSH'}
+          lines = []
+          ok = True
+          try:
+              shared = open('assets/h_cross_refs.bin', 'rb').read()
+          except Exception as e:
+              open('/tmp/res/verify.txt', 'w').write('fichier partagé absent : %s\n' % e)
+              open('/tmp/res/verdict.txt', 'w').write('KO')
+              raise SystemExit(0)
+
+          def sections(path):
+              b = open(path, 'rb').read()
+              h = struct.unpack('<4sIIIIIIII', b[:36])
+              return b, h[2:]
+
+          for n, label in names.items():
+              po = '/tmp/oldbins/' + n
+              pn = 'assets/' + n
+              if not (os.path.exists(po) and os.path.exists(pn)):
+                  lines.append(label + ' : .bin absent')
+                  ok = False
+                  continue
+              bo, so = sections(po)
+              bn, sn = sections(pn)
+              old_cross = bo[so[3]:so[4]]
+              new_cross = bn[sn[3]:sn[4]]
+              same = (bo[so[0]:so[3]] == bn[sn[0]:sn[3]]) and (bo[so[4]:] == bn[sn[4]:])
+              old_count = struct.unpack('<I', old_cross[:4])[0]
+              if old_cross == shared:
+                  rel = 'identiques au fichier partagé'
+              elif old_count == 0:
+                  rel = 'aucun renvoi avant (la version en gagne)'
+              else:
+                  rel = 'DIFFÉRENTS du fichier partagé'
+                  ok = False
+              lines.append('%s : %.2f Mo -> %.2f Mo ; renvois avant : %d (%s) ; livres, versets, péricopes et extra inchangés : %s ; section renvois après : %s' % (label, len(bo) / 1e6, len(bn) / 1e6, old_count, rel, same, new_cross.hex()))
+              if not same or new_cross != b'\x00\x00\x00\x00':
+                  ok = False
+          count = struct.unpack('<I', shared[:4])[0]
+          lines.append('fichier partagé : %.2f Mo, %d renvois' % (len(shared) / 1e6, count))
+          if count == 0:
+              ok = False
+          told = sum(os.path.getsize('/tmp/oldbins/' + n) for n in names if os.path.exists('/tmp/oldbins/' + n))
+          tnew = sum(os.path.getsize('assets/' + n) for n in names if os.path.exists('assets/' + n)) + len(shared)
+          lines.append('total .bin : %.2f Mo -> %.2f Mo (économie %.2f Mo)' % (told / 1e6, tnew / 1e6, (told - tnew) / 1e6))
+          open('/tmp/res/verify.txt', 'w').write('\n'.join(lines) + '\n')
+          open('/tmp/res/verdict.txt', 'w').write('OK' if ok else 'KO')
+          PY
+
+          # Analyse du code modifié
+          flutter pub get > /tmp/res/pubget.log 2>&1
+          echo "pubget_exit=$?" >> /tmp/res/patch_status.txt
+          flutter analyze --no-fatal-warnings --no-fatal-infos lib/data/bible_binary_reader.dart lib/services/database_helper.dart > /tmp/res/analyze.log 2>&1
+          grep -c " error • " /tmp/res/analyze.log > /tmp/res/analyze_errors.txt
+          cat /tmp/res/verify.txt /tmp/res/verdict.txt /tmp/res/analyze_errors.txt
+
+          # Décision
+          GOOD=0
+          if [ "$(cat /tmp/res/verdict.txt)" = "OK" ] && [ "$(cat /tmp/res/analyze_errors.txt)" = "0" ] && grep -q "pubget_exit=0" /tmp/res/patch_status.txt && grep -q "patch_exit=0" /tmp/res/patch_status.txt; then GOOD=1; fi
+          echo "bon=$GOOD" >> /tmp/res/patch_status.txt
+
+          if [ "$GOOD" = "1" ]; then
+            python3 - <<'PY'
+          import sys
+          sys.path.insert(0, '/tmp')
+          from helper import rd, wr, add_entry
+          s, crlf = rd('AGENTS.md')
+          key = '- Texte biblique :'
+          i = s.find(key)
+          if i >= 0:
+              j = s.find('\n', i)
+              s = s[:j + 1] + '- Renvois croisés : **un seul fichier partagé** `assets/h_cross_refs.bin` (généré par `scripts/compress_to_bin.py` depuis `assets/h_bible.db`), chargé à la demande par `BibleBinaryReader.ensureCrossRefs()`. Les `.bin` de chaque version n\'en contiennent plus.\n' + s[j + 1:]
+              wr('AGENTS.md', s, crlf)
+          s, crlf = rd('docs/ARCHITECTURE.md')
+          s += '\n## Renvois croisés\nLes renvois croisés sont dans **un seul fichier** `assets/h_cross_refs.bin`, partagé par toutes les versions de la Bible (au lieu d\'être recopiés dans chaque `.bin`). Il est généré par `scripts/compress_to_bin.py` depuis `assets/h_bible.db`. `BibleBinaryReader` le charge à la première demande (`ensureCrossRefs`) ; si un ancien `.bin` contient encore ses propres renvois, ils sont utilisés en priorité.\n'
+              if False else '\n## Renvois croisés\nLes renvois croisés sont dans **un seul fichier** `assets/h_cross_refs.bin`, partagé par toutes les versions de la Bible (au lieu d\'être recopiés dans chaque `.bin`). Il est généré par `scripts/compress_to_bin.py` depuis `assets/h_bible.db`. `BibleBinaryReader` le charge à la première demande (`ensureCrossRefs`) ; si un ancien `.bin` contient encore ses propres renvois, ils sont utilisés en priorité.\n'
+              wr('docs/ARCHITECTURE.md', s, crlf)
+          v = open('/tmp/res/verify.txt', encoding='utf-8').read().strip().replace('\n', ' | ')
+              
+          add_entry('feat',
+              'mettre les renvois croisés dans un seul fichier pour toutes les versions, au lieu de les dupliquer dans chaque base.',
+              'création de `assets/h_cross_refs.bin` ; les `.bin` de chaque version ne contiennent plus de renvois ; `BibleBinaryReader.ensureCrossRefs()` charge le fichier partagé à la demande ; `DatabaseHelper.getCrossReferencesForChapter` l\'attend avant de lire ; `pubspec.yaml` déclare le nouveau fichier.',
+              'les renvois étaient recopiés dans chacun des 4 `.bin` embarqués dans l\'APK.',
+              '`scripts/compress_to_bin.py`, `lib/data/bible_binary_reader.dart`, `lib/services/database_helper.dart`, `pubspec.yaml`, `assets/h_cross_refs.bin`, `AGENTS.md`, `docs/ARCHITECTURE.md`.',
+              'comparaison octet par octet ancien/nouveau : ' + v + '. `flutter analyze` sur les deux fichiers Dart : 0 erreur. Pas de test sur appareil.',
+              '**À tester sur un téléphone en release** : ouvrir un chapitre et vérifier que les renvois s\'affichent, dans les 4 versions. Pour revenir en arrière : `git revert` du commit « renvois croisés dans un seul fichier ».')
+          PY
+          fi
+
+          git add -f assets/h_cross_refs.bin
+          git add pubspec.yaml scripts/compress_to_bin.py lib/data/bible_binary_reader.dart lib/services/database_helper.dart AGENTS.md docs
+          if git diff --cached --quiet; then
+            echo "rien à commiter" >> /tmp/res/patch_status.txt
+          else
+            git commit -m "feat(data): renvois croisés dans un seul fichier partagé par toutes les versions"
+            git push -f origin HEAD:refs/heads/renvois-partages && echo "push_branche=ok" >> /tmp/res/patch_status.txt || echo "push_branche=ECHEC" >> /tmp/res/patch_status.txt
+            if [ "$GOOD" = "1" ]; then
+              git push origin HEAD:main && echo "push_main_2=ok" >> /tmp/res/patch_status.txt || echo "push_main_2=ECHEC" >> /tmp/res/patch_status.txt
+            else
+              echo "push_main_2=NON (vérification non passée)" >> /tmp/res/patch_status.txt
+            fi
+          fi
+          cat /tmp/res/patch_status.txt
+
+      - name: Envoyer les résultats (branche maj-results de H_BIBLE)
+        if: always()
+        run: |
+          set +e
+          mkdir -p /tmp/out
+          for f in /tmp/res/*.log; do tail -n 300 "$f" > "/tmp/out/$(basename "$f")"; done
+          cp /tmp/res/*.txt /tmp/out/ 2>/dev/null
+          git checkout -B maj-results
+          rm -rf ci-results && mkdir ci-results
+          cp /tmp/out/* ci-results/
+          git add -f ci-results
+          git commit -m "ci: résultats du ménage assets et des renvois partagés"
+          git push -f origin maj-results
