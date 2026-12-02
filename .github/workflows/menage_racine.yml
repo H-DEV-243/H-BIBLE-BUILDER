@@ -1,0 +1,125 @@
+name: "Ménage de la racine H_BIBLE (déplace vers archive/, ne supprime rien)"
+
+# Exécuté une seule fois, sur la branche maj-test, quand menage_trigger.txt change.
+# Déplace les fichiers de travail de la racine de H_BIBLE vers archive/racine/ avec `git mv` (historique conservé).
+# Sécurité : un fichier cité par le code de l'app, Android, pubspec, scripts, web ou worker n'est PAS déplacé.
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/menage_racine.yml'
+      - 'menage_trigger.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  menage:
+    name: Déplacer les fichiers inutiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Récupérer H_BIBLE (main)
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+
+      - name: Déplacer vers archive/racine/
+        run: |
+          set -u
+          mkdir -p archive/racine
+          : > /tmp/moved.txt
+          : > /tmp/skipped.txt
+          shopt -s nullglob
+          CANDS=(analysis_*.txt analyze_*.txt main_analysis.txt flutter_output.txt errors.txt \
+                 rebuild_*.py rebuild_*_out.txt scratch_*.py scratch_*.txt \
+                 test.txt test2.txt test.dart temp_logo.svg temp_logo_modified.svg \
+                 apply_responsive.py fix_const.py fix_encoding.py fix_opacity.py \
+                 db_compare_psalms.py download_bg.py process_svg.py populate_descriptions.py \
+                 translate_pericopes.py lin_jesus_words_generated.txt)
+          for f in "${CANDS[@]}"; do
+            [ -f "$f" ] || continue
+            if git grep -q -F -- "$f" -- lib android pubspec.yaml scripts web worker .gitignore 2>/dev/null; then
+              echo "$f" >> /tmp/skipped.txt
+            else
+              git mv -- "$f" archive/racine/ && echo "$f" >> /tmp/moved.txt
+            fi
+          done
+          echo "--- déplacés ---"; cat /tmp/moved.txt
+          echo "--- gardés (cités par le code) ---"; cat /tmp/skipped.txt
+
+      - name: Documentation, exclusions, journal
+        run: |
+          set -u
+          python3 - <<'PYEOF'
+          import json, subprocess, re
+          moved = [l.strip() for l in open('/tmp/moved.txt') if l.strip()]
+          skipped = [l.strip() for l in open('/tmp/skipped.txt') if l.strip()]
+          now = subprocess.check_output(['date', '+%Y-%m-%d %H:%M'], env={'TZ': 'Africa/Kinshasa', 'PATH': '/usr/bin:/bin'}).decode().strip()
+
+          # archive/README.md
+          with open('archive/README.md', 'w', encoding='utf-8') as f:
+              f.write('# Archive\n\nFichiers de travail déplacés de la racine le ' + now + ' WAT (rien n\'a été supprimé ; historique Git conservé avec `git mv`).\n')
+              f.write('**Les IA ne lisent pas ce dossier** (voir `AGENTS.md` §3). Les scripts qui supposent être lancés depuis la racine devront être relancés depuis la racine si on en a besoin.\n\n')
+              f.write('## Déplacés dans `archive/racine/` (' + str(len(moved)) + ')\n\n')
+              f.write('\n'.join('- `' + m + '`' for m in moved) + '\n')
+              if skipped:
+                  f.write('\n## Laissés à la racine (cités par le code)\n\n')
+                  f.write('\n'.join('- `' + s + '`' for s in skipped) + '\n')
+
+          # exclusions de lecture
+          for p in ('.geminiignore', '.cursorignore'):
+              s = open(p, encoding='utf-8').read()
+              if 'archive/' not in s:
+                  open(p, 'a', encoding='utf-8').write('archive/\n')
+          p = '.claude/settings.json'
+          d = json.load(open(p, encoding='utf-8'))
+          deny = d.setdefault('permissions', {}).setdefault('deny', [])
+          if 'Read(./archive/**)' not in deny:
+              deny.append('Read(./archive/**)')
+          json.dump(d, open(p, 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
+          open(p, 'a').write('\n')
+
+          # .gitignore
+          gi = open('.gitignore', encoding='utf-8').read()
+          add = [l for l in ['analysis*.txt', 'analyze_*.txt', 'scratch/', '.wrangler/', 'desktop.ini'] if l not in gi.split('\n')]
+          if add:
+              open('.gitignore', 'a', encoding='utf-8').write('\n# Fichiers de travail (voir docs/AUDIT.md)\n' + '\n'.join(add) + '\n')
+
+          # carte du projet
+          p = 'docs/ai/PROJECT_MAP.md'
+          s = open(p, encoding='utf-8').read()
+          row = '| `archive/racine/` | Fichiers de travail déplacés de la racine le ' + now + ' (rien supprimé), **à ne pas lire** |'
+          if 'archive/racine/' not in s:
+              s = re.sub(r'(\| `scratch/` \|[^\n]*\n)', lambda m: m.group(1) + row + '\n', s, count=1)
+              open(p, 'w', encoding='utf-8').write(s)
+
+          # journal
+          p = 'docs/ai/AI_CHANGELOG.md'
+          s = open(p, encoding='utf-8').read()
+          marker = '<!-- NOUVELLES ENTRÉES CI-DESSOUS -->'
+          entry = (
+              '\n\n### ' + now + ' WAT — Claude (claude.ai · Sonnet 5.5, via workflow menage_racine) — chore\n'
+              '- **Demande de Hans** : nettoyer la racine en déplaçant les fichiers inutiles à l\'app dans un dossier, sans rien supprimer.\n'
+              '- **Fait** : ' + str(len(moved)) + ' fichiers déplacés avec `git mv` vers `archive/racine/` ; `archive/` ajouté aux exclusions de lecture des IA ; `.gitignore` complété ; `PROJECT_MAP.md` mis à jour.\n'
+              '- **Pourquoi** : sorties d\'analyse et brouillons à la racine = tokens gaspillés (voir `docs/AUDIT.md`).\n'
+              '- **Fichiers** : liste complète dans `archive/README.md`.' + (' Laissés en place car cités par le code : ' + ', '.join(skipped) + '.' if skipped else '') + '\n'
+              '- **Vérifié** : pour chaque fichier, recherche de son nom dans `lib`, `android`, `pubspec.yaml`, `scripts`, `web`, `worker`, `.gitignore` avant de le déplacer. Rien compilé.\n'
+              '- **À savoir / suite** : bases `.db`/`.sql`, `trigger_build.txt`, scripts `h_*.ps1`, `galaxie.html`, `osm_viewer.html` laissés à la racine (utilisés par la CI ou rôle inconnu). Pour annuler : `git mv archive/racine/<fichier> .`.\n'
+          )
+          s = s.replace(marker, marker + entry, 1)
+          open(p, 'w', encoding='utf-8').write(s)
+          PYEOF
+
+      - name: Commit et envoi sur main
+        run: |
+          set -u
+          git config user.name "h-ci"
+          git config user.email "ci@hmbtech.dev"
+          git add -A
+          if git diff --cached --quiet; then echo "Rien à déplacer."; exit 0; fi
+          git commit -m "chore: déplace les fichiers de travail de la racine vers archive/racine/ (rien supprimé)"
+          git push origin HEAD:main || { git push -f origin HEAD:refs/heads/menage-racine; echo "::warning::main refusé : résultat poussé sur la branche menage-racine"; }
