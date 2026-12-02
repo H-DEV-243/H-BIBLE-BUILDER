@@ -1,0 +1,25 @@
+# Workflows
+
+Dépôt de build et de publication de H-BIBLE (`com.h.h_bible`). Le code de l'application est dans `H-DEV-243/H_BIBLE`, récupéré par les workflows avec le secret `GH_PRIVATE_TOKEN`.
+
+| Workflow | Rôle | Déclenchement |
+|----------|------|---------------|
+| `release_android_aab.yml` | Compile l'AAB (Flutter 3.50.1, Java 21), régénère les `.bin`, lit la version dans Firestore, envoie sur la piste **interne** via Fastlane | Push sur `main` touchant `android/**`, `lib/**`, `pubspec.yaml`, `trigger_build.txt` ou ce workflow ; manuel |
+| `release_playstore.yml` | Gestion des versions : promouvoir interne → production (confirmation `PUBLIER`), passer à 100 %, arrêter le déploiement, lister les versions | Manuel uniquement |
+| `release_android.yml` | Build Android (rôle exact à confirmer) | À confirmer |
+| `library_playstore.yml` | Mise à jour de `PLAY_LIBRARY.md` (liste des versions Google Play) — à confirmer | À confirmer |
+| `deploy_web.yml` | Déploiement web — à confirmer | À confirmer |
+| `auto_sync_firestore.yml` | Synchronisation Firestore — à confirmer | À confirmer |
+
+## Scripts
+- `scripts/play_tracks.py` : liste, promotion, pourcentage et arrêt sur les pistes Google Play.
+- `scripts/library_md.py` : génération de `PLAY_LIBRARY.md`.
+
+## Version
+`versionCode` = `10084 + numéro de run`. Le nom de version vient de Firestore (`scripts/get_version.js`, dans le dépôt H_BIBLE).
+
+## Secrets (noms seulement)
+`GH_PRIVATE_TOKEN`, `ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS`, `FIREBASE_SERVICE_ACCOUNT`, `PLAY_STORE_JSON`.
+
+## Voir aussi
+Documentation de l'app : dépôt `H_BIBLE`, `docs/RELEASE.md`.
