@@ -26,10 +26,12 @@ jobs:
           token: ${{ secrets.GH_PRIVATE_TOKEN }}
           ref: 'main'
 
+      # Version stable épinglée (avant : channel 'main', la branche instable de Flutter)
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: 'main'
+          channel: 'stable'
+          flutter-version: '3.50.1'
 
       - name: Install dependencies
         run: flutter pub get
