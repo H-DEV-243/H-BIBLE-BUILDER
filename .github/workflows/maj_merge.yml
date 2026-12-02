@@ -1,0 +1,40 @@
+name: "Fusionner maj-stable dans main (H_BIBLE)"
+
+# Avance main de H_BIBLE jusqu'à maj-stable (fusion sans conflit uniquement).
+# Ne touche pas à Google Play.
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/maj_merge.yml'
+      - 'maj_merge.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Récupérer H_BIBLE (main)
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+          fetch-depth: 0
+
+      - name: Avancer main jusqu'à maj-stable
+        run: |
+          set -e
+          git config user.name "Hans Hugo Mbaya"
+          git config user.email "hans-hugo.mbaya@hmbtech.dev"
+          git fetch origin maj-stable
+          echo "main avant : $(git rev-parse HEAD)"
+          echo "maj-stable : $(git rev-parse origin/maj-stable)"
+          git merge --ff-only origin/maj-stable
+          git push origin HEAD:main
+          echo "main après : $(git rev-parse HEAD)"
