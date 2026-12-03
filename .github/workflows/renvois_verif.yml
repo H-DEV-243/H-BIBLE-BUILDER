@@ -1,0 +1,208 @@
+name: "Vérifier et fusionner les renvois croisés partagés (H_BIBLE)"
+
+# Exécuté une seule fois, sur maj-test, quand renvois_trigger.txt change.
+# Compare l'ancien format (main) et le nouveau (branche renvois-partages) octet par octet,
+# analyse le code Dart modifié, puis fusionne sur main seulement si tout est bon.
+# Résultats : branche maj-results de H_BIBLE, dossier ci-results.
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/renvois_verif.yml'
+      - 'renvois_trigger.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  verif:
+    name: Vérifier les renvois partagés
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Ancien format (main)
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+          path: old
+
+      - name: Nouveau format (branche renvois-partages)
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'renvois-partages'
+          path: new
+          fetch-depth: 0
+
+      - name: Installer Flutter 3.50.1
+        continue-on-error: true
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.1'
+
+      - name: Construire, comparer, analyser, fusionner
+        run: |
+          set +e
+          mkdir -p /tmp/res
+          W="$GITHUB_WORKSPACE"
+          cat > /tmp/helper.py <<'PY'
+          import subprocess
+
+          def now():
+              return subprocess.check_output(['date', '+%Y-%m-%d %H:%M'], env={'TZ': 'Africa/Kinshasa', 'PATH': '/usr/bin:/bin'}).decode().strip()
+
+          def rd(p):
+              s = open(p, encoding='utf-8', newline='').read()
+              crlf = '\r\n' in s
+              return s.replace('\r\n', '\n'), crlf
+
+          def wr(p, s, crlf):
+              if crlf:
+                  s = s.replace('\n', '\r\n')
+              open(p, 'w', encoding='utf-8', newline='').write(s)
+
+          def add_entry(kind, demande, fait, pourquoi, fichiers, verifie, suite):
+              p = 'docs/ai/AI_CHANGELOG.md'
+              s, crlf = rd(p)
+              m = '<!-- NOUVELLES ENTRÉES CI-DESSOUS -->'
+              e = ('\n\n### ' + now() + ' WAT — Claude (claude.ai · Sonnet 5.5, via workflow renvois_verif) — ' + kind + '\n'
+                   '- **Demande de Hans** : ' + demande + '\n'
+                   '- **Fait** : ' + fait + '\n'
+                   '- **Pourquoi** : ' + pourquoi + '\n'
+                   '- **Fichiers** : ' + fichiers + '\n'
+                   '- **Vérifié** : ' + verifie + '\n'
+                   '- **À savoir / suite** : ' + suite + '\n')
+              if m in s:
+                  wr(p, s.replace(m, m + e, 1), crlf)
+          PY
+
+          # Construction des deux formats
+          python3 "$W/old/scripts/compress_to_bin.py" > /tmp/res/compress_old.log 2>&1
+          echo "compress_old_exit=$?" > /tmp/res/status.txt
+          python3 "$W/new/scripts/compress_to_bin.py" > /tmp/res/compress_new.log 2>&1
+          echo "compress_new_exit=$?" >> /tmp/res/status.txt
+
+          # Comparaison octet par octet
+          python3 - <<'PY'
+          import struct, os
+          W = os.environ['GITHUB_WORKSPACE']
+          names = {'h_bible.bin': 'LSG', 'h_bible_darby.bin': 'DARBY', 'h_bible_lin.bin': 'LIN', 'h_bible_tshiluba.bin': 'TSH'}
+          lines = []
+          ok = True
+          try:
+              shared = open(W + '/new/assets/h_cross_refs.bin', 'rb').read()
+          except Exception as e:
+              open('/tmp/res/verify.txt', 'w').write('fichier partagé absent : %s\n' % e)
+              open('/tmp/res/verdict.txt', 'w').write('KO')
+              raise SystemExit(0)
+
+          def sections(path):
+              b = open(path, 'rb').read()
+              h = struct.unpack('<4sIIIIIIII', b[:36])
+              return b, h[2:]
+
+          for n, label in names.items():
+              po = W + '/old/assets/' + n
+              pn = W + '/new/assets/' + n
+              if not (os.path.exists(po) and os.path.exists(pn)):
+                  lines.append(label + ' : .bin absent')
+                  ok = False
+                  continue
+              bo, so = sections(po)
+              bn, sn = sections(pn)
+              old_cross = bo[so[3]:so[4]]
+              new_cross = bn[sn[3]:sn[4]]
+              same = (bo[so[0]:so[3]] == bn[sn[0]:sn[3]]) and (bo[so[4]:] == bn[sn[4]:])
+              old_count = struct.unpack('<I', old_cross[:4])[0]
+              if old_cross == shared:
+                  rel = 'identiques au fichier partagé'
+              elif old_count == 0:
+                  rel = 'aucun renvoi avant (la version en gagne)'
+              else:
+                  rel = 'DIFFÉRENTS du fichier partagé'
+                  ok = False
+              lines.append('%s : %.2f Mo -> %.2f Mo ; renvois avant : %d (%s) ; livres, versets, péricopes et extra inchangés : %s ; section renvois après : %s' % (label, len(bo) / 1e6, len(bn) / 1e6, old_count, rel, same, new_cross.hex()))
+              if not same or new_cross != b'\x00\x00\x00\x00':
+                  ok = False
+          count = struct.unpack('<I', shared[:4])[0]
+          lines.append('fichier partagé : %.2f Mo, %d renvois' % (len(shared) / 1e6, count))
+          if count == 0:
+              ok = False
+          told = sum(os.path.getsize(W + '/old/assets/' + n) for n in names if os.path.exists(W + '/old/assets/' + n))
+          tnew = sum(os.path.getsize(W + '/new/assets/' + n) for n in names if os.path.exists(W + '/new/assets/' + n)) + len(shared)
+          lines.append('total .bin : %.2f Mo -> %.2f Mo (économie %.2f Mo)' % (told / 1e6, tnew / 1e6, (told - tnew) / 1e6))
+          open('/tmp/res/verify.txt', 'w').write('\n'.join(lines) + '\n')
+          open('/tmp/res/verdict.txt', 'w').write('OK' if ok else 'KO')
+          PY
+
+          # Analyse du code Dart modifié
+          cd "$W/new"
+          flutter pub get > /tmp/res/pubget.log 2>&1
+          echo "pubget_exit=$?" >> /tmp/res/status.txt
+          flutter analyze --no-fatal-warnings --no-fatal-infos lib/data/bible_binary_reader.dart lib/services/database_helper.dart > /tmp/res/analyze.log 2>&1
+          grep -c " error • " /tmp/res/analyze.log > /tmp/res/analyze_errors.txt
+          cat /tmp/res/verify.txt /tmp/res/verdict.txt /tmp/res/analyze_errors.txt
+
+          GOOD=0
+          if [ "$(cat /tmp/res/verdict.txt)" = "OK" ] && [ "$(cat /tmp/res/analyze_errors.txt)" = "0" ] && grep -q "pubget_exit=0" /tmp/res/status.txt && grep -q "compress_new_exit=0" /tmp/res/status.txt; then GOOD=1; fi
+          echo "bon=$GOOD" >> /tmp/res/status.txt
+
+          git config user.name "h-ci"
+          git config user.email "ci@hmbtech.dev"
+
+          if [ "$GOOD" = "1" ]; then
+            python3 - <<'PY'
+          import sys
+          sys.path.insert(0, '/tmp')
+          from helper import rd, wr, add_entry
+          s, crlf = rd('AGENTS.md')
+          key = '- Texte biblique :'
+          i = s.find(key)
+          if i >= 0:
+              j = s.find('\n', i)
+              s = s[:j + 1] + "- Renvois croisés : **un seul fichier partagé** `assets/h_cross_refs.bin` (généré par `scripts/compress_to_bin.py` depuis `assets/h_bible.db`), chargé à la demande par `BibleBinaryReader.ensureCrossRefs()`. Les `.bin` de chaque version n'en contiennent plus.\n" + s[j + 1:]
+              wr('AGENTS.md', s, crlf)
+          s, crlf = rd('docs/ARCHITECTURE.md')
+          s += "\n## Renvois croisés\nLes renvois croisés sont dans **un seul fichier** `assets/h_cross_refs.bin`, partagé par toutes les versions de la Bible (au lieu d'être recopiés dans chaque `.bin`). Il est généré par `scripts/compress_to_bin.py` depuis `assets/h_bible.db`. `BibleBinaryReader` le charge à la première demande (`ensureCrossRefs`) ; si un ancien `.bin` contient encore ses propres renvois, ils sont utilisés en priorité.\n"
+          wr('docs/ARCHITECTURE.md', s, crlf)
+          v = open('/tmp/res/verify.txt', encoding='utf-8').read().strip().replace('\n', ' | ')
+          add_entry('feat',
+              'mettre les renvois croisés dans un seul fichier pour toutes les versions, au lieu de les dupliquer dans chaque base.',
+              "création de `assets/h_cross_refs.bin` ; les `.bin` de chaque version ne contiennent plus de renvois ; `BibleBinaryReader.ensureCrossRefs()` charge le fichier partagé à la demande ; `DatabaseHelper.getCrossReferencesForChapter` l'attend avant de lire ; `pubspec.yaml` déclare le nouveau fichier.",
+              "les renvois (606 795 lignes) étaient recopiés dans chacun des .bin embarqués dans l'APK ; ils sont identiques dans LSG, Darby et LIN.",
+              '`scripts/compress_to_bin.py`, `lib/data/bible_binary_reader.dart`, `lib/services/database_helper.dart`, `pubspec.yaml`, `assets/h_cross_refs.bin`, `AGENTS.md`, `docs/ARCHITECTURE.md`.',
+              'comparaison octet par octet ancien/nouveau : ' + v + '. `flutter analyze` sur les deux fichiers Dart : 0 erreur. Pas de test sur appareil.',
+              "**À tester sur un téléphone en release** : ouvrir un chapitre et vérifier que les renvois s'affichent, dans LSG, Darby et LIN. Tshiluba n'avait aucun renvoi : il en gagne. Pour revenir en arrière : `git revert` du commit « renvois croisés dans un seul fichier ».")
+          PY
+          fi
+
+          git add -f assets/h_cross_refs.bin
+          git add AGENTS.md docs
+          if git diff --cached --quiet; then
+            echo "rien à commiter" >> /tmp/res/status.txt
+          else
+            git commit -m "feat(data): renvois croisés dans un seul fichier partagé par toutes les versions (fichier + documentation)"
+          fi
+          git push -f origin HEAD:refs/heads/renvois-partages && echo "push_branche=ok" >> /tmp/res/status.txt || echo "push_branche=ECHEC" >> /tmp/res/status.txt
+          if [ "$GOOD" = "1" ]; then
+            git push origin HEAD:main && echo "push_main=ok" >> /tmp/res/status.txt || echo "push_main=ECHEC" >> /tmp/res/status.txt
+          else
+            echo "push_main=NON (vérification non passée)" >> /tmp/res/status.txt
+          fi
+          cat /tmp/res/status.txt
+
+          # Résultats
+          mkdir -p /tmp/out
+          for f in /tmp/res/*.log; do tail -n 300 "$f" > "/tmp/out/$(basename "$f")"; done
+          cp /tmp/res/*.txt /tmp/out/ 2>/dev/null
+          git checkout -B maj-results
+          rm -rf ci-results && mkdir ci-results
+          cp /tmp/out/* ci-results/
+          git add -f ci-results
+          git commit -m "ci: résultats de la vérification des renvois partagés"
+          git push -f origin maj-results
