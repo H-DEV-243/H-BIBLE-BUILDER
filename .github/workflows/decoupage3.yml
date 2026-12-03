@@ -1,0 +1,353 @@
+name: "Découper defi_screens et character_search_screen (H_BIBLE)"
+
+# Exécuté une seule fois, sur maj-test, quand decoupage3_trigger.txt change.
+# Même méthode que chapter_view, settings_screen et favorites_screen : `part` / `extension`.
+# Contrôle des lignes (préfixes de membres statiques tolérés) + analyse comparée à main, puis fusion si tout est bon.
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/decoupage3.yml'
+      - 'decoupage3_trigger.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  decoupe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+          path: repo
+          fetch-depth: 0
+
+      - name: Installer Flutter 3.50.1
+        continue-on-error: true
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.1'
+
+      - name: Découper, vérifier, fusionner
+        run: |
+          set +e
+          mkdir -p /tmp/res
+          cd "$GITHUB_WORKSPACE/repo"
+          cat > /tmp/helper.py <<'PY'
+          import subprocess
+
+          def now():
+              return subprocess.check_output(['date', '+%Y-%m-%d %H:%M'], env={'TZ': 'Africa/Kinshasa', 'PATH': '/usr/bin:/bin'}).decode().strip()
+
+          def rd(p):
+              s = open(p, encoding='utf-8', newline='').read()
+              crlf = '\r\n' in s
+              return s.replace('\r\n', '\n'), crlf
+
+          def wr(p, s, crlf):
+              if crlf:
+                  s = s.replace('\n', '\r\n')
+              open(p, 'w', encoding='utf-8', newline='').write(s)
+
+          def add_entry(kind, demande, fait, pourquoi, fichiers, verifie, suite):
+              p = 'docs/ai/AI_CHANGELOG.md'
+              s, crlf = rd(p)
+              m = '<!-- NOUVELLES ENTRÉES CI-DESSOUS -->'
+              e = ('\n\n### ' + now() + ' WAT — Claude (claude.ai · Sonnet 5.5, via workflow decoupage3) — ' + kind + '\n'
+                   '- **Demande de Hans** : ' + demande + '\n'
+                   '- **Fait** : ' + fait + '\n'
+                   '- **Pourquoi** : ' + pourquoi + '\n'
+                   '- **Fichiers** : ' + fichiers + '\n'
+                   '- **Vérifié** : ' + verifie + '\n'
+                   '- **À savoir / suite** : ' + suite + '\n')
+              if m in s:
+                  wr(p, s.replace(m, m + e, 1), crlf)
+          PY
+
+          # Analyse de référence (avant)
+          flutter pub get > /tmp/res/pubget.log 2>&1
+          echo "pubget_exit=$?" > /tmp/res/status.txt
+          flutter analyze --no-fatal-warnings --no-fatal-infos > /tmp/res/before.log 2>&1
+
+          git config user.name "h-ci"
+          git config user.email "ci@hmbtech.dev"
+          git checkout -b decoupage-ecrans-2
+
+          python3 - <<'PY'
+          import re, sys, os, json, collections
+          sys.path.insert(0, '/tmp')
+          from helper import rd, wr
+
+          rep = []
+          allok = [True]
+          tables = {}
+
+          def lost_check(label, old_lines, new_lines_all, qual):
+              def norm(ls, strip_q):
+                  return collections.Counter((l.replace(qual, '') if (strip_q and qual) else l).strip() for l in ls if l.strip())
+              oc = norm(old_lines, False)
+              nc = norm(new_lines_all, True)
+              lost = oc - nc
+              added = nc - oc
+              bad = [l for l in added if not (l.startswith('part ') or l.startswith('part of ') or l.startswith('extension _') or l.startswith('///') or l.startswith('// ignore_for_file') or l.startswith('// Cette bibliothèque') or l == '}')]
+              rep.append('%s : lignes perdues %d ; ajoutées hors enveloppe %d' % (label, sum(lost.values()), len(bad)))
+              for l in list(lost)[:8]:
+                  rep.append('  PERDU : ' + l)
+              for l in bad[:8]:
+                  rep.append('  AJOUTÉ : ' + l)
+              if lost or bad:
+                  allok[0] = False
+
+          def split_screen(src, folder, state_class, top_ranges, ext_groups):
+              text, crlf = rd(src)
+              lines = text.split('\n')
+              base = os.path.basename(src)
+              n_old = len(lines)
+
+              def find(prefix, start=0):
+                  for i in range(start, len(lines)):
+                      if lines[i].startswith(prefix):
+                          return i
+                  return -1
+
+              def with_comments(i):
+                  while i > 0 and (lines[i - 1].startswith('//') or lines[i - 1].startswith('@')):
+                      i -= 1
+                  return i
+
+              moved = set()
+              parts = []
+
+              for fname, title, a_anchor, b_anchor in top_ranges:
+                  a = find(a_anchor)
+                  if a < 0:
+                      rep.append('ECHEC ' + src + ' : ancre introuvable : ' + a_anchor)
+                      allok[0] = False
+                      return
+                  a = with_comments(a)
+                  if b_anchor is None:
+                      b = len(lines)
+                  else:
+                      bi = find(b_anchor)
+                      if bi < 0:
+                          rep.append('ECHEC ' + src + ' : ancre introuvable : ' + b_anchor)
+                          allok[0] = False
+                          return
+                      b = with_comments(bi)
+                  seg = lines[a:b]
+                  while seg and seg[-1].strip() == '':
+                      seg.pop()
+                  moved.update(range(a, b))
+                  parts.append((fname, title, "part of '../" + base + "';\n\n" + '\n'.join(seg) + '\n', len(seg)))
+
+              if state_class:
+                  i_state = find('class ' + state_class + ' extends State<')
+                  if i_state < 0:
+                      rep.append('ECHEC ' + src + ' : classe ' + state_class + ' introuvable')
+                      allok[0] = False
+                      return
+                  i_end = i_state + 1
+                  while i_end < len(lines) and lines[i_end] != '}':
+                      i_end += 1
+                  statics = set()
+                  for l in lines[i_state + 1:i_end]:
+                      if l.startswith('  static '):
+                          m = re.search(r'\b(_[A-Za-z0-9_]+)\s*(\(|=|;)', l)
+                          if m:
+                              statics.add(m.group(1))
+                  starts = []
+                  for idx in range(i_state + 1, i_end):
+                      L = lines[idx]
+                      if L.strip() == '':
+                          continue
+                      ind = len(L) - len(L.lstrip(' '))
+                      if ind == 2 and not L.lstrip().startswith(('}', ')', ']', '.')):
+                          starts.append(idx)
+                  members = []
+                  run = None
+                  for s in starts:
+                      if lines[s].lstrip().startswith(('//', '@')):
+                          if run is None:
+                              run = s
+                      else:
+                          members.append({'start': run if run is not None else s, 'decl': s})
+                          run = None
+                  for k, m in enumerate(members):
+                      m['end'] = members[k + 1]['start'] if k + 1 < len(members) else i_end
+                      mm = re.match(r'^  ([A-Za-z_][\w<>?,.\[\] ]*?)\s+(_[A-Za-z0-9_]+)\s*\(', lines[m['decl']])
+                      m['name'] = mm.group(2) if mm and not mm.group(1).startswith('static') else None
+                      m['override'] = any(lines[j].strip().startswith('@override') for j in range(m['start'], m['decl'] + 1))
+                  names = [m['name'] for m in members]
+                  for fname, title, lst in ext_groups:
+                      body = []
+                      got = []
+                      for n in lst:
+                          if n not in names:
+                              rep.append(src + ' : introuvable (ignoré) : ' + n)
+                              continue
+                          m = members[names.index(n)]
+                          if m['override']:
+                              rep.append(src + ' : ignoré car @override : ' + n)
+                              continue
+                          body.extend(lines[m['start']:m['end']])
+                          moved.update(range(m['start'], m['end']))
+                          got.append(n)
+                      while body and body[-1].strip() == '':
+                          body.pop()
+                      if not got:
+                          continue
+                      btxt = '\n'.join(body)
+                      for name in statics:
+                          btxt = re.sub(r'(?<![\w.$])' + re.escape(name) + r'\b', state_class + '.' + name, btxt)
+                      ext = '_' + ''.join(w.capitalize() for w in fname.split('_'))
+                      txt = ("part of '../" + base + "';\n\n"
+                             '// ignore_for_file: invalid_use_of_protected_member\n\n'
+                             '/// ' + title + ' — partie de `' + state_class + '` (voir ../' + base + ').\n'
+                             'extension ' + ext + ' on ' + state_class + ' {\n' + btxt + '\n}\n')
+                      parts.append((fname, title, txt, len(body)))
+                      rep.append('%s : %s' % (fname, ', '.join(got)))
+                  if statics:
+                      rep.append(src + ' : membres statiques préfixés : ' + ', '.join(sorted(statics)))
+
+              os.makedirs(folder, exist_ok=True)
+              for fname, title, txt, n in parts:
+                  wr(folder + '/' + fname + '.dart', txt, crlf)
+              last_import = max(i for i, l in enumerate(lines) if l.startswith('import '))
+              plines = ['', '// Cette bibliothèque est découpée en parties (dossier ' + os.path.basename(folder) + '/) : voir docs/ai/PROJECT_MAP.md.']
+              for fname, title, txt, n in parts:
+                  plines.append("part '" + os.path.basename(folder) + '/' + fname + ".dart';")
+              rest = [lines[i] for i in range(len(lines)) if i not in moved]
+              cnt = sum(1 for i in range(last_import + 1) if i not in moved)
+              new_main = rest[:cnt] + plines + rest[cnt:]
+              if new_main[-1] != '':
+                  new_main.append('')
+              wr(src, '\n'.join(new_main), crlf)
+
+              all_new = new_main[:]
+              for fname, title, txt, n in parts:
+                  all_new += txt.split('\n')
+              lost_check(base, lines, all_new, (state_class + '.') if state_class else '')
+              rep.append('%s : %d -> %d lignes' % (base, n_old, len(new_main)))
+              tables[base] = {'folder': os.path.basename(folder), 'main_lines': len(new_main), 'old_lines': n_old, 'rows': [(p[0] + '.dart', p[1], p[3]) for p in parts]}
+
+          split_screen('lib/defi/defi_screens.dart', 'lib/defi/defi_screens', None,
+              [
+                  ('defi_helpers', 'Fonctions utilitaires (code de défi, champ de saisie, demande de code)', 'String? parseChallengeCode', 'class DefiHomeScreen'),
+                  ('defi_home', 'Écran d accueil des défis', 'class DefiHomeScreen', 'class _AssertionField'),
+                  ('defi_create', 'Création d un défi', 'class _AssertionField', 'class ShareChallengeScreen'),
+                  ('defi_share', 'Partage d un défi', 'class ShareChallengeScreen', 'class MyChallengesScreen'),
+                  ('defi_mine', 'Mes défis', 'class MyChallengesScreen', 'class ChallengeScreen'),
+                  ('defi_challenge', 'Réponse à un défi', 'class ChallengeScreen', 'class ResultScreen'),
+                  ('defi_result', 'Résultat d un défi', 'class ResultScreen', 'class AnswersScreen'),
+                  ('defi_answers', 'Liste des réponses', 'class AnswersScreen', None),
+              ],
+              [])
+
+          split_screen('lib/screens/character_search_screen.dart', 'lib/screens/character_search_screen', '_CharacterSearchScreenState',
+              [
+                  ('character_helpers', 'Fonctions utilitaires (normalisation, distance, format)', 'String _normalize', 'class _Entry'),
+                  ('character_models', 'Modèles internes (_Entry, _Row, _LetterStop)', 'class _Entry', 'class CharacterSearchScreen'),
+              ],
+              [
+                  ('character_search_logic', 'Recherche, classement et filtres', ['_recompute', '_rank', '_rankFuzzy', '_buildRows', '_apply', '_onQueryChanged', '_clearQuery', '_clearAll']),
+                  ('character_scroll_rail', 'Défilement par lettre (rail et bulle)', ['_onScroll', '_jumpToLetter', '_nearestPresent', '_endDrag', '_buildRail', '_buildBubble']),
+                  ('character_header', 'En-tête, champ de recherche et pastilles', ['_buildHeader', '_buildSearchField', '_buildFilterButton', '_buildActiveChips', '_removableChip']),
+                  ('character_filters', 'Feuille de filtres', ['_openFilters', '_sectionLabel', '_pill']),
+                  ('character_list', 'Liste, fiches, mise en valeur et état vide', ['_buildList', '_buildHeaderRow', '_buildNoteRow', '_buildEntry', '_nameText', '_hi', '_matchRanges', '_spans', '_buildEmpty']),
+              ])
+
+          open('/tmp/res/split_report.txt', 'w', encoding='utf-8').write('\n'.join(rep) + '\n')
+          open('/tmp/res/split_ok.txt', 'w').write('OK' if allok[0] else 'KO')
+          json.dump(tables, open('/tmp/res/tables.json', 'w', encoding='utf-8'), ensure_ascii=False)
+          PY
+
+          # Analyse après
+          flutter analyze --no-fatal-warnings --no-fatal-infos > /tmp/res/after.log 2>&1
+          grep -c " error • " /tmp/res/after.log > /tmp/res/after_errors.txt
+          python3 - <<'PY'
+          import re, collections
+          def load(p):
+              c = collections.Counter()
+              for l in open(p, encoding='utf-8', errors='replace'):
+                  m = re.match(r'^\s*(error|warning|info) • (.*) • (\S+?):\d+:\d+ • (\S+)\s*$', l)
+                  if m:
+                      c[(m.group(1), m.group(2), m.group(4))] += 1
+              return c
+          b = load('/tmp/res/before.log')
+          a = load('/tmp/res/after.log')
+          new = a - b
+          gone = b - a
+          out = ['avant : %d problèmes, après : %d problèmes' % (sum(b.values()), sum(a.values())), 'nouveaux : %d, disparus : %d' % (sum(new.values()), sum(gone.values()))]
+          for k in list(new)[:15]:
+              out.append('  NOUVEAU : %s | %s | %s' % k)
+          open('/tmp/res/compare.txt', 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+          open('/tmp/res/analyze_ok.txt', 'w').write('OK' if sum(new.values()) == 0 else 'KO')
+          PY
+          cat /tmp/res/split_report.txt /tmp/res/compare.txt
+
+          GOOD=0
+          if [ "$(cat /tmp/res/split_ok.txt)" = "OK" ] && [ "$(cat /tmp/res/analyze_ok.txt)" = "OK" ] && [ "$(cat /tmp/res/after_errors.txt)" = "0" ]; then GOOD=1; fi
+          echo "bon=$GOOD" >> /tmp/res/status.txt
+
+          if [ "$GOOD" = "1" ]; then
+            python3 - <<'PY'
+          import sys, json
+          sys.path.insert(0, '/tmp')
+          from helper import rd, wr, add_entry
+          tables = json.load(open('/tmp/res/tables.json', encoding='utf-8'))
+          s, crlf = rd('docs/ai/PROJECT_MAP.md')
+          s += "\n## Autres écrans découpés en parties (2026-12-03)\n\nMême méthode (`part` / `extension`, même bibliothèque, aucun import modifié). Ouvre seulement la partie utile.\n"
+          for base, t in tables.items():
+              where = 'lib/defi/' if base.startswith('defi') else 'lib/screens/'
+              s += '\n### `' + where + base + '` (' + str(t['old_lines']) + ' → ' + str(t['main_lines']) + ' lignes), parties dans `' + t['folder'] + '/`\n\n| Fichier | Contenu | Lignes |\n|---|---|---|\n'
+              for f, title, n in t['rows']:
+                  s += '| `' + f + '` | ' + title + ' | ' + str(n) + ' |\n'
+          wr('docs/ai/PROJECT_MAP.md', s, crlf)
+          s, crlf = rd('AGENTS.md')
+          key = '- `settings_screen` et `favorites_screen` sont aussi découpés'
+          i = s.find(key)
+          if i >= 0:
+              j = s.find('\n', i)
+              s = s[:j + 1] + '- `defi_screens` et `character_search_screen` sont aussi découpés en parties (dossiers du même nom) : voir `PROJECT_MAP.md`.\n' + s[j + 1:]
+              wr('AGENTS.md', s, crlf)
+          resume = ' ; '.join('%s : %d → %d lignes, %d parties' % (b, t['old_lines'], t['main_lines'], len(t['rows'])) for b, t in tables.items())
+          cmp_ = open('/tmp/res/compare.txt', encoding='utf-8').read().strip().split('\n')[0]
+          add_entry('refactor',
+              'diviser aussi defi_screens et character_search_screen en plusieurs fichiers pour faciliter la maintenance.',
+              "code déplacé tel quel dans des parties (`part of`, et `extension` pour les méthodes de l'état) : " + resume + ". Les membres `static` appelés depuis les extensions sont préfixés par le nom de la classe d'état.",
+              'fichiers de 1 396 et 1 215 lignes, difficiles à lire et à maintenir.',
+              '`lib/defi/defi_screens.dart`, `lib/defi/defi_screens/*.dart`, `lib/screens/character_search_screen.dart`, `lib/screens/character_search_screen/*.dart`, `docs/ai/PROJECT_MAP.md`, `AGENTS.md`.',
+              "comparaison ligne par ligne avant/après (préfixes de membres statiques tolérés) : aucune ligne perdue ; `flutter analyze` du projet entier comparé à main : " + cmp_ + '. Pas de test sur appareil.',
+              "**À tester sur téléphone** : écrans des défis (créer, partager, répondre, résultat) et recherche de personnages (recherche, filtres, rail des lettres). Pour annuler : `git revert` du commit « découpe defi_screens et character_search_screen ».")
+          PY
+          fi
+
+          git add lib docs AGENTS.md
+          if git diff --cached --quiet; then
+            echo "rien à commiter" >> /tmp/res/status.txt
+          else
+            git commit -m "refactor(screens): découpe defi_screens et character_search_screen en plusieurs fichiers (part / extension), code inchangé"
+          fi
+          git push -f origin HEAD:refs/heads/decoupage-ecrans-2 && echo "push_branche=ok" >> /tmp/res/status.txt || echo "push_branche=ECHEC" >> /tmp/res/status.txt
+          if [ "$GOOD" = "1" ]; then
+            git push origin HEAD:main && echo "push_main=ok" >> /tmp/res/status.txt || echo "push_main=ECHEC" >> /tmp/res/status.txt
+          else
+            echo "push_main=NON (vérification non passée)" >> /tmp/res/status.txt
+          fi
+          cat /tmp/res/status.txt
+
+          mkdir -p /tmp/out
+          for f in /tmp/res/*.log; do tail -n 80 "$f" > "/tmp/out/$(basename "$f")"; done
+          cp /tmp/res/*.txt /tmp/out/ 2>/dev/null
+          git checkout -B maj-results
+          rm -rf ci-results && mkdir ci-results
+          cp /tmp/out/* ci-results/
+          git add -f ci-results
+          git commit -m "ci: résultats du découpage defi et character_search"
+          git push -f origin maj-results
