@@ -1,0 +1,185 @@
+name: "Finaliser le découpage des écrans : contrôle des lignes, docs, fusion"
+
+# Exécuté une seule fois, sur maj-test, quand decoupage2_fin_trigger.txt change.
+# La branche decoupage-ecrans a déjà passé l'analyse (0 nouveau problème). Le contrôle des lignes avait été trop strict :
+# il refusait les préfixes de membres statiques (_ttsPresets, _lastTab, _lastSort). On le refait en les tolérant, puis docs et fusion.
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/decoupage2_fin.yml'
+      - 'decoupage2_fin_trigger.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  fin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Référence (main)
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+          path: old
+
+      - name: Branche decoupage-ecrans
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'decoupage-ecrans'
+          path: repo
+          fetch-depth: 0
+
+      - name: Contrôler, documenter, fusionner
+        run: |
+          set +e
+          mkdir -p /tmp/res
+          W="$GITHUB_WORKSPACE"
+          cd "$W/repo"
+          git config user.name "h-ci"
+          git config user.email "ci@hmbtech.dev"
+          cat > /tmp/helper.py <<'PY'
+          import subprocess
+
+          def now():
+              return subprocess.check_output(['date', '+%Y-%m-%d %H:%M'], env={'TZ': 'Africa/Kinshasa', 'PATH': '/usr/bin:/bin'}).decode().strip()
+
+          def rd(p):
+              s = open(p, encoding='utf-8', newline='').read()
+              crlf = '\r\n' in s
+              return s.replace('\r\n', '\n'), crlf
+
+          def wr(p, s, crlf):
+              if crlf:
+                  s = s.replace('\n', '\r\n')
+              open(p, 'w', encoding='utf-8', newline='').write(s)
+
+          def add_entry(kind, demande, fait, pourquoi, fichiers, verifie, suite):
+              p = 'docs/ai/AI_CHANGELOG.md'
+              s, crlf = rd(p)
+              m = '<!-- NOUVELLES ENTRÉES CI-DESSOUS -->'
+              e = ('\n\n### ' + now() + ' WAT — Claude (claude.ai · Sonnet 5.5, via workflow decoupage2_fin) — ' + kind + '\n'
+                   '- **Demande de Hans** : ' + demande + '\n'
+                   '- **Fait** : ' + fait + '\n'
+                   '- **Pourquoi** : ' + pourquoi + '\n'
+                   '- **Fichiers** : ' + fichiers + '\n'
+                   '- **Vérifié** : ' + verifie + '\n'
+                   '- **À savoir / suite** : ' + suite + '\n')
+              if m in s:
+                  wr(p, s.replace(m, m + e, 1), crlf)
+          PY
+
+          python3 - <<'PY'
+          import sys, os, re, glob, json, collections
+          sys.path.insert(0, '/tmp')
+          W = os.environ['GITHUB_WORKSPACE']
+          from helper import rd, wr
+          rep = []
+          ok = True
+          cfg = {
+              'settings_screen': '_SettingsScreenState.',
+              'favorites_screen': '_FavoritesScreenState.',
+          }
+          titles = {
+              'settings_widgets': 'Petits boutons réutilisables (pas, présélection, actions)',
+              'settings_version_sheet': 'Feuille de choix de la version de la Bible',
+              'settings_data_sheets': "Feuilles d'export et d'import des données",
+              'settings_update_dialog': 'Boîte de dialogue de mise à jour',
+              'settings_about': 'Écran À propos (AboutScreen) et bouton de contact',
+              'favorites_helpers': 'Constantes et fonctions utilitaires (dates, couleurs, recherche floue)',
+              'favorites_models': 'Modèles internes (_Verse, _Ref, _Query, _Scored, _Row)',
+          }
+          tables = {}
+          for base, qual in cfg.items():
+              old, _ = rd(W + '/old/lib/screens/' + base + '.dart')
+              new_main, _ = rd('lib/screens/' + base + '.dart')
+              all_new = new_main.split('\n')
+              rows = []
+              for p in sorted(glob.glob('lib/screens/' + base + '/*.dart')):
+                  s, _ = rd(p)
+                  all_new += s.split('\n')
+                  name = os.path.basename(p)[:-5]
+                  t = titles.get(name)
+                  if t is None:
+                      m = re.search(r'^/// (.*?) — partie de', s, flags=re.M)
+                      t = m.group(1) if m else ''
+                  rows.append((name + '.dart', t, len(s.strip().split('\n'))))
+              def norm(ls, strip_q):
+                  return collections.Counter((l.replace(qual, '') if strip_q else l).strip() for l in ls if l.strip())
+              oc = norm(old.split('\n'), False)
+              nc = norm(all_new, True)
+              lost = oc - nc
+              added = nc - oc
+              bad = [l for l in added if not (l.startswith('part ') or l.startswith('part of ') or l.startswith('extension _') or l.startswith('///') or l.startswith('// ignore_for_file') or l.startswith('// Cette bibliothèque') or l == '}')]
+              rep.append('%s : lignes perdues %d ; ajoutées hors enveloppe %d (préfixe %s toléré)' % (base, sum(lost.values()), len(bad), qual))
+              for l in list(lost)[:8]:
+                  rep.append('  PERDU : ' + l)
+              for l in bad[:8]:
+                  rep.append('  AJOUTÉ : ' + l)
+              if lost or bad:
+                  ok = False
+              tables[base] = {'folder': base, 'old_lines': len(old.split('\n')), 'main_lines': len(new_main.strip().split('\n')), 'rows': rows}
+          open('/tmp/res/check.txt', 'w', encoding='utf-8').write('\n'.join(rep) + '\n')
+          open('/tmp/res/check_ok.txt', 'w').write('OK' if ok else 'KO')
+          json.dump(tables, open('/tmp/res/tables.json', 'w', encoding='utf-8'), ensure_ascii=False)
+          PY
+          cat /tmp/res/check.txt
+
+          GOOD=0
+          if [ "$(cat /tmp/res/check_ok.txt)" = "OK" ]; then GOOD=1; fi
+          echo "bon=$GOOD" > /tmp/res/status.txt
+
+          if [ "$GOOD" = "1" ]; then
+            python3 - <<'PY'
+          import sys, json
+          sys.path.insert(0, '/tmp')
+          from helper import rd, wr, add_entry
+          tables = json.load(open('/tmp/res/tables.json', encoding='utf-8'))
+          s, crlf = rd('docs/ai/PROJECT_MAP.md')
+          s = s.replace('`lib/screens/settings_screen.dart` (77 KB)', '`lib/screens/settings_screen.dart` (+ dossier `settings_screen/`)', 1)
+          s = s.replace('`lib/screens/favorites_screen.dart` (66 KB)', '`lib/screens/favorites_screen.dart` (+ dossier `favorites_screen/`)', 1)
+          s += "\n## Écrans découpés en parties (2026-12-03)\n\nMême méthode que `chapter_view` : `part` / `extension`, **même bibliothèque**, aucun import modifié ailleurs. Les membres `static` de l'état s'appellent avec le nom de la classe depuis les parties. Ouvre seulement la partie utile.\n"
+          for base, t in tables.items():
+              s += '\n### `' + base + '.dart` (' + str(t['old_lines']) + ' → ' + str(t['main_lines']) + ' lignes), parties dans `' + t['folder'] + '/`\n\n| Fichier | Contenu | Lignes |\n|---|---|---|\n'
+              for f, title, n in t['rows']:
+                  s += '| `' + f + '` | ' + title + ' | ' + str(n) + ' |\n'
+          wr('docs/ai/PROJECT_MAP.md', s, crlf)
+          s, crlf = rd('AGENTS.md')
+          s = '\n'.join(l for l in s.split('\n') if not ((l.startswith('| `lib/screens/settings_screen.dart`') and '77 KB' in l) or (l.startswith('| `lib/screens/favorites_screen.dart`') and '66 KB' in l)))
+          key = '- `chapter_view` est découpé'
+          i = s.find(key)
+          if i >= 0:
+              j = s.find('\n', i)
+              s = s[:j + 1] + '- `settings_screen` et `favorites_screen` sont aussi découpés en parties (dossiers du même nom) : voir `PROJECT_MAP.md`.\n' + s[j + 1:]
+          wr('AGENTS.md', s, crlf)
+          resume = ' ; '.join('%s.dart : %d → %d lignes, %d parties' % (b, t['old_lines'], t['main_lines'], len(t['rows'])) for b, t in tables.items())
+          add_entry('refactor',
+              'diviser aussi les autres gros fichiers Dart (settings_screen, favorites_screen) en plusieurs fichiers pour faciliter la maintenance.',
+              "code déplacé tel quel dans des parties (`part of`, et `extension` pour les méthodes de l'état) : " + resume + ". Les membres `static` appelés depuis les extensions sont préfixés par le nom de la classe d'état (`_ttsPresets`, `_lastTab`, `_lastSort`).",
+              'fichiers de 2 082 et 1 894 lignes, difficiles à lire et à maintenir.',
+              '`lib/screens/settings_screen.dart`, `lib/screens/settings_screen/*.dart`, `lib/screens/favorites_screen.dart`, `lib/screens/favorites_screen/*.dart`, `docs/ai/PROJECT_MAP.md`, `AGENTS.md`.',
+              "comparaison ligne par ligne avant/après : aucune ligne perdue, seules les lignes d'enveloppe et les 4 préfixes de membres statiques diffèrent ; `flutter analyze` du projet entier comparé à main : 41 problèmes avant, 41 après, 0 nouveau. Pas de test sur appareil.",
+              "**À tester sur téléphone** : réglages (version, police, export/import, à propos), Favoris et Surlignages (recherche, filtres, liste). Pour annuler : `git revert` du commit « découpe settings_screen et favorites_screen ».")
+          PY
+            git add docs AGENTS.md
+            git commit -m "docs: carte du projet et journal après le découpage de settings_screen et favorites_screen"
+            git push -f origin HEAD:refs/heads/decoupage-ecrans && echo "push_branche=ok" >> /tmp/res/status.txt || echo "push_branche=ECHEC" >> /tmp/res/status.txt
+            git push origin HEAD:main && echo "push_main=ok" >> /tmp/res/status.txt || echo "push_main=ECHEC" >> /tmp/res/status.txt
+          else
+            echo "push_main=NON (contrôle des lignes non passé)" >> /tmp/res/status.txt
+          fi
+          cat /tmp/res/status.txt
+
+          mkdir -p /tmp/out && cp /tmp/res/*.txt /tmp/out/
+          git checkout -B maj-results
+          rm -rf ci-results && mkdir ci-results
+          cp /tmp/out/* ci-results/
+          git add -f ci-results
+          git commit -m "ci: résultats de la finalisation du découpage des écrans"
+          git push -f origin maj-results
