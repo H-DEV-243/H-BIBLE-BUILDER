@@ -1,0 +1,355 @@
+name: "Découper chapter_view.dart en plusieurs fichiers (H_BIBLE)"
+
+# Exécuté une seule fois, sur maj-test, quand decoupage_trigger.txt change.
+# Découpe lib/screens/chapter_view.dart avec `part` / `extension` (même bibliothèque : aucun import à changer ailleurs),
+# vérifie qu'aucune ligne de code n'est perdue et qu'aucun nouveau problème n'apparaît à l'analyse,
+# puis fusionne sur main seulement si tout est bon. Résultats : branche maj-results, dossier ci-results.
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/decoupage_chapter_view.yml'
+      - 'decoupage_trigger.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  decoupe:
+    name: Découper chapter_view
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+          path: repo
+          fetch-depth: 0
+
+      - name: Installer Flutter 3.50.1
+        continue-on-error: true
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.1'
+
+      - name: Découper, vérifier, fusionner
+        run: |
+          set +e
+          mkdir -p /tmp/res
+          cd "$GITHUB_WORKSPACE/repo"
+          cat > /tmp/helper.py <<'PY'
+          import subprocess
+
+          def now():
+              return subprocess.check_output(['date', '+%Y-%m-%d %H:%M'], env={'TZ': 'Africa/Kinshasa', 'PATH': '/usr/bin:/bin'}).decode().strip()
+
+          def rd(p):
+              s = open(p, encoding='utf-8', newline='').read()
+              crlf = '\r\n' in s
+              return s.replace('\r\n', '\n'), crlf
+
+          def wr(p, s, crlf):
+              if crlf:
+                  s = s.replace('\n', '\r\n')
+              open(p, 'w', encoding='utf-8', newline='').write(s)
+
+          def add_entry(kind, demande, fait, pourquoi, fichiers, verifie, suite):
+              p = 'docs/ai/AI_CHANGELOG.md'
+              s, crlf = rd(p)
+              m = '<!-- NOUVELLES ENTRÉES CI-DESSOUS -->'
+              e = ('\n\n### ' + now() + ' WAT — Claude (claude.ai · Sonnet 5.5, via workflow decoupage_chapter_view) — ' + kind + '\n'
+                   '- **Demande de Hans** : ' + demande + '\n'
+                   '- **Fait** : ' + fait + '\n'
+                   '- **Pourquoi** : ' + pourquoi + '\n'
+                   '- **Fichiers** : ' + fichiers + '\n'
+                   '- **Vérifié** : ' + verifie + '\n'
+                   '- **À savoir / suite** : ' + suite + '\n')
+              if m in s:
+                  wr(p, s.replace(m, m + e, 1), crlf)
+          PY
+          cat > /tmp/issues.py <<'PY'
+          import re, sys, collections
+          c = collections.Counter()
+          for l in open(sys.argv[1], encoding='utf-8', errors='replace'):
+              m = re.match(r'^\s*(error|warning|info) • (.*) • (\S+?):\d+:\d+ • (\S+)\s*$', l)
+              if m:
+                  c[(m.group(1), m.group(2), m.group(4))] += 1
+          print(sum(c.values()))
+          PY
+
+          # Analyse de référence (avant)
+          flutter pub get > /tmp/res/pubget.log 2>&1
+          echo "pubget_exit=$?" > /tmp/res/status.txt
+          flutter analyze --no-fatal-warnings --no-fatal-infos > /tmp/res/before.log 2>&1
+
+          git config user.name "h-ci"
+          git config user.email "ci@hmbtech.dev"
+          git checkout -b decoupage-chapter-view
+
+          # Découpage
+          python3 - <<'PY'
+          import re, sys, os, collections
+          sys.path.insert(0, '/tmp')
+          from helper import rd, wr
+
+          rep = []
+
+          def fail(m):
+              rep.append('ECHEC : ' + m)
+              open('/tmp/res/split_report.txt', 'w', encoding='utf-8').write('\n'.join(rep) + '\n')
+              open('/tmp/res/split_ok.txt', 'w').write('KO')
+              sys.exit(0)
+
+          SRC = 'lib/screens/chapter_view.dart'
+          src, crlf = rd(SRC)
+          lines = src.split('\n')
+
+          def find(prefix):
+              for i, l in enumerate(lines):
+                  if l.startswith(prefix):
+                      return i
+              return -1
+
+          i_state = find('class _ChapterViewState extends State<ChapterView> {')
+          i_glow = find('class AnimatedVerseGlow extends StatefulWidget')
+          i_heart = find('class HeartPainter extends CustomPainter')
+          if min(i_state, i_glow, i_heart) < 0 or not (i_state < i_glow < i_heart):
+              fail('classes principales introuvables ou dans un ordre inattendu')
+
+          def with_comments(i):
+              while i > 0 and (lines[i - 1].startswith('//') or lines[i - 1].startswith('@')):
+                  i -= 1
+              return i
+
+          g0 = with_comments(i_glow)
+          h0 = with_comments(i_heart)
+          e = g0 - 1
+          while lines[e].strip() == '':
+              e -= 1
+          if lines[e] != '}':
+              fail('fin de _ChapterViewState introuvable')
+          i_end = e
+
+          # Découpe de la classe en membres (indentation 2)
+          starts = []
+          for idx in range(i_state + 1, i_end):
+              L = lines[idx]
+              if L.strip() == '':
+                  continue
+              ind = len(L) - len(L.lstrip(' '))
+              if ind == 2 and not L.lstrip().startswith(('}', ')', ']', '.')):
+                  starts.append(idx)
+          members = []
+          run = None
+          for s in starts:
+              if lines[s].lstrip().startswith(('//', '@')):
+                  if run is None:
+                      run = s
+              else:
+                  members.append({'start': run if run is not None else s, 'decl': s})
+                  run = None
+          for k, m in enumerate(members):
+              m['end'] = members[k + 1]['start'] if k + 1 < len(members) else i_end
+              L = lines[m['decl']]
+              mm = re.match(r"^  ([A-Za-z_][\w<>?,.\[\] ]*?)\s+(_[A-Za-z0-9_]+)\s*\(", L)
+              m['name'] = mm.group(2) if mm and not mm.group(1).startswith('static') else None
+              m['override'] = any(lines[j].strip().startswith('@override') for j in range(m['start'], m['decl'] + 1))
+
+          GROUPS = [
+              ('chapter_data', 'Chargement des données, audio et défilement', ['_loadBibleVersion', '_initAudioServiceListeners', '_speakChapter', '_initData', '_onPageChanged', '_loadChapter', '_loadNotesForChapter', '_scrollToVerse']),
+              ('chapter_app_bar', 'Barre du haut et choix de la version', ['_buildAppBar', '_buildVersionSelectorNotch', '_showVersionSelectionBottomSheet', '_buildVersionTile', '_changeVersion']),
+              ('chapter_verses', 'Affichage des versets', None),
+              ('chapter_verse_options', "Menu d'un verset et couleurs", ['_showVerseOptions', '_showColorPickerDialog']),
+              ('chapter_selection', 'Choix du livre et du chapitre', ['_showChapterSelection', '_buildBookListTile', '_showBookChapterSelection']),
+              ('chapter_book_info', 'Informations sur le livre', ['_showBookInfo', '_buildDescriptionWithLinks']),
+              ('chapter_references', 'Renvois croisés et navigation', ['_updateHomeWidget', '_showCrossReferences', '_loadCrossReferenceVerses', '_navigateToChapter']),
+              ('chapter_actions', 'Favoris et partage', ['_toggleFavorite', '_shareVerse']),
+          ]
+          names = [m['name'] for m in members]
+          if '_changeVersion' not in names or '_showVerseOptions' not in names:
+              fail('_changeVersion ou _showVerseOptions introuvable parmi les membres')
+          k1 = names.index('_changeVersion')
+          k2 = names.index('_showVerseOptions')
+          assign = {}
+          for gi, (fname, title, lst) in enumerate(GROUPS):
+              if lst is None:
+                  for k in range(k1 + 1, k2):
+                      if members[k]['name'] and not members[k]['override']:
+                          assign[k] = gi
+              else:
+                  for n in lst:
+                      if n not in names:
+                          rep.append('introuvable (ignoré) : ' + n)
+                          continue
+                      k = names.index(n)
+                      if members[k]['override']:
+                          rep.append('ignoré car @override : ' + n)
+                          continue
+                      assign[k] = gi
+
+          def camel(f):
+              return '_ChapterView' + ''.join(w.capitalize() for w in f.split('_')[1:])
+
+          os.makedirs('lib/screens/chapter_view', exist_ok=True)
+          table = []
+          moved_ranges = []
+          for gi, (fname, title, lst) in enumerate(GROUPS):
+              ks = sorted(k for k, g in assign.items() if g == gi)
+              if not ks:
+                  continue
+              body = []
+              mnames = []
+              for k in ks:
+                  m = members[k]
+                  body.extend(lines[m['start']:m['end']])
+                  moved_ranges.append((m['start'], m['end']))
+                  mnames.append(m['name'])
+              while body and body[-1].strip() == '':
+                  body.pop()
+              ext = camel(fname)
+              out = ("part of '../chapter_view.dart';\n\n"
+                     '// ignore_for_file: invalid_use_of_protected_member\n\n'
+                     '/// ' + title + ' — partie de `_ChapterViewState` (voir ../chapter_view.dart).\n'
+                     'extension ' + ext + ' on _ChapterViewState {\n' + '\n'.join(body) + '\n}\n')
+              wr('lib/screens/chapter_view/' + fname + '.dart', out, crlf)
+              table.append((fname + '.dart', title, len(body), mnames))
+              rep.append('%s.dart : %d lignes, %s' % (fname, len(body), ', '.join(mnames)))
+
+          # Classes de premier niveau
+          glow = lines[g0:h0]
+          while glow and glow[-1].strip() == '':
+              glow.pop()
+          heart = lines[h0:]
+          while heart and heart[-1].strip() == '':
+              heart.pop()
+          wr('lib/screens/chapter_view/verse_glow.dart', "part of '../chapter_view.dart';\n\n" + '\n'.join(glow) + '\n', crlf)
+          wr('lib/screens/chapter_view/heart_painter.dart', "part of '../chapter_view.dart';\n\n" + '\n'.join(heart) + '\n', crlf)
+          table.append(('verse_glow.dart', 'Animation lumineuse d\'un verset (`AnimatedVerseGlow`)', len(glow), []))
+          table.append(('heart_painter.dart', 'Dessin du cœur (`HeartPainter`)', len(heart), []))
+
+          # Fichier principal
+          moved = set()
+          for a, b in moved_ranges:
+              moved.update(range(a, b))
+          remaining = [lines[i] for i in range(i_state + 1, i_end) if i not in moved]
+          last_import = max(i for i, l in enumerate(lines) if l.startswith('import '))
+          part_lines = ['', '// Cette bibliothèque est découpée en parties (dossier chapter_view/) : voir docs/ai/PROJECT_MAP.md.']
+          for t in table:
+              part_lines.append("part 'chapter_view/" + t[0] + "';")
+          new_lines = lines[:last_import + 1] + part_lines + lines[last_import + 1:i_state + 1] + remaining + [lines[i_end], '']
+          wr(SRC, '\n'.join(new_lines), crlf)
+
+          # Vérification : aucune ligne perdue
+          def norm(ls):
+              return collections.Counter(l.strip() for l in ls if l.strip())
+          old_c = norm(lines)
+          new_all = new_lines[:]
+          for t in table:
+              new_all += open('lib/screens/chapter_view/' + t[0], encoding='utf-8').read().split('\n')
+          new_c = norm(new_all)
+          lost = old_c - new_c
+          added = new_c - old_c
+          bad_added = [l for l in added if not (l.startswith('part ') or l.startswith('part of ') or l.startswith('extension _ChapterView') or l.startswith('///') or l.startswith('// ignore_for_file') or l.startswith('// Cette bibliothèque') or l == '}')]
+          rep.append('lignes perdues : %d ; lignes ajoutées hors enveloppe : %d' % (sum(lost.values()), len(bad_added)))
+          for l in list(lost)[:10]:
+              rep.append('  PERDU : ' + l)
+          for l in bad_added[:10]:
+              rep.append('  AJOUTÉ : ' + l)
+          rep.append('chapter_view.dart : %d -> %d lignes' % (len(lines), len(new_lines)))
+          ok = (not lost) and (not bad_added)
+          open('/tmp/res/split_report.txt', 'w', encoding='utf-8').write('\n'.join(rep) + '\n')
+          open('/tmp/res/split_ok.txt', 'w').write('OK' if ok else 'KO')
+          import json
+          json.dump(table, open('/tmp/res/table.json', 'w', encoding='utf-8'), ensure_ascii=False)
+          PY
+
+          # Analyse après
+          flutter analyze --no-fatal-warnings --no-fatal-infos > /tmp/res/after.log 2>&1
+          grep -c " error • " /tmp/res/after.log > /tmp/res/after_errors.txt
+          python3 - <<'PY'
+          import re, collections
+          def load(p):
+              c = collections.Counter()
+              for l in open(p, encoding='utf-8', errors='replace'):
+                  m = re.match(r'^\s*(error|warning|info) • (.*) • (\S+?):\d+:\d+ • (\S+)\s*$', l)
+                  if m:
+                      c[(m.group(1), m.group(2), m.group(4))] += 1
+              return c
+          b = load('/tmp/res/before.log')
+          a = load('/tmp/res/after.log')
+          new = a - b
+          gone = b - a
+          out = ['avant : %d problèmes, après : %d problèmes' % (sum(b.values()), sum(a.values())), 'nouveaux : %d, disparus : %d' % (sum(new.values()), sum(gone.values()))]
+          for k in list(new)[:15]:
+              out.append('  NOUVEAU : %s | %s | %s' % k)
+          open('/tmp/res/compare.txt', 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+          open('/tmp/res/analyze_ok.txt', 'w').write('OK' if sum(new.values()) == 0 else 'KO')
+          PY
+          cat /tmp/res/split_report.txt /tmp/res/compare.txt
+
+          GOOD=0
+          if [ "$(cat /tmp/res/split_ok.txt)" = "OK" ] && [ "$(cat /tmp/res/analyze_ok.txt)" = "OK" ] && [ "$(cat /tmp/res/after_errors.txt)" = "0" ]; then GOOD=1; fi
+          echo "bon=$GOOD" >> /tmp/res/status.txt
+
+          if [ "$GOOD" = "1" ]; then
+            python3 - <<'PY'
+          import sys, json
+          sys.path.insert(0, '/tmp')
+          from helper import rd, wr, add_entry
+          table = json.load(open('/tmp/res/table.json', encoding='utf-8'))
+          s, crlf = rd('docs/ai/PROJECT_MAP.md')
+          old = '`lib/screens/chapter_view.dart` (111 KB)'
+          if old in s:
+              s = s.replace(old, '`lib/screens/chapter_view.dart` (classe et état) + `lib/screens/chapter_view/*.dart` (voir tableau en bas)', 1)
+          s += '\n## `chapter_view` découpé (2026-12-03)\n\n`lib/screens/chapter_view.dart` garde la classe et son état (champs, `initState`, `dispose`, `build`). Le reste est réparti dans `lib/screens/chapter_view/` avec `part` / `extension` : c\'est la **même bibliothèque**, donc l\'accès aux membres privés est inchangé et aucun import n\'a été modifié ailleurs. Ouvre uniquement la partie utile.\n\n| Fichier (dans `chapter_view/`) | Contenu | Lignes |\n|---|---|---|\n'
+          for f, t, n, ms in table:
+              s += '| `' + f + '` | ' + t + ' | ' + str(n) + ' |\n'
+          wr('docs/ai/PROJECT_MAP.md', s, crlf)
+          s, crlf = rd('AGENTS.md')
+          s = '\n'.join(l for l in s.split('\n') if not (l.startswith('| `lib/screens/chapter_view.dart`') and '111 KB' in l))
+          key = '- **Chercher avant de lire**'
+          i = s.find(key)
+          if i >= 0:
+              j = s.find('\n', i)
+              s = s[:j + 1] + '- `chapter_view` est découpé en parties dans `lib/screens/chapter_view/` : ouvre seulement la partie utile (tableau dans `PROJECT_MAP.md`).\n' + s[j + 1:]
+          wr('AGENTS.md', s, crlf)
+          rep = open('/tmp/res/split_report.txt', encoding='utf-8').read().strip().split('\n')
+          cmp_ = open('/tmp/res/compare.txt', encoding='utf-8').read().strip().split('\n')[0]
+          add_entry('refactor',
+              'diviser le gros fichier chapter_view.dart en plusieurs fichiers dans un dossier pour faciliter la maintenance.',
+              'les méthodes de `_ChapterViewState` sont déplacées telles quelles dans ' + str(len(table) - 2) + ' fichiers `lib/screens/chapter_view/*.dart` (`part of` + `extension`), `AnimatedVerseGlow` et `HeartPainter` dans leurs propres fichiers ; le fichier principal garde la classe, ses champs, `initState`, `dispose` et `build`. Aucun code réécrit.',
+              'chapter_view.dart faisait 2 840 lignes (111 Ko) : lent à lire pour les IA et difficile à maintenir.',
+              '`lib/screens/chapter_view.dart`, `lib/screens/chapter_view/*.dart`, `docs/ai/PROJECT_MAP.md`, `AGENTS.md`.',
+              'comparaison ligne par ligne avant/après : aucune ligne perdue, seules les lignes d\'enveloppe (`part`, `extension`, `}`) sont ajoutées ; `flutter analyze` du projet entier : ' + cmp_ + '. Pas de test sur appareil.',
+              'les imports des autres fichiers ne changent pas (`chapter_view.dart` reste le point d\'entrée). Pour annuler : `git revert` du commit « découpe chapter_view ».')
+          PY
+          fi
+
+          git add lib/screens/chapter_view.dart lib/screens/chapter_view docs AGENTS.md
+          if git diff --cached --quiet; then
+            echo "rien à commiter" >> /tmp/res/status.txt
+          else
+            git commit -m "refactor(chapter_view): découpe chapter_view.dart en plusieurs fichiers (part / extension), code inchangé"
+          fi
+          git push -f origin HEAD:refs/heads/decoupage-chapter-view && echo "push_branche=ok" >> /tmp/res/status.txt || echo "push_branche=ECHEC" >> /tmp/res/status.txt
+          if [ "$GOOD" = "1" ]; then
+            git push origin HEAD:main && echo "push_main=ok" >> /tmp/res/status.txt || echo "push_main=ECHEC" >> /tmp/res/status.txt
+          else
+            echo "push_main=NON (vérification non passée)" >> /tmp/res/status.txt
+          fi
+          cat /tmp/res/status.txt
+
+          # Résultats
+          mkdir -p /tmp/out
+          for f in /tmp/res/*.log; do tail -n 120 "$f" > "/tmp/out/$(basename "$f")"; done
+          cp /tmp/res/*.txt /tmp/out/ 2>/dev/null
+          git checkout -B maj-results
+          rm -rf ci-results && mkdir ci-results
+          cp /tmp/out/* ci-results/
+          git add -f ci-results
+          git commit -m "ci: résultats du découpage de chapter_view"
+          git push -f origin maj-results
