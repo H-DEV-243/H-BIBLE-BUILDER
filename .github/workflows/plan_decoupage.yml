@@ -1,0 +1,56 @@
+name: "Plan de découpage des gros fichiers Dart (lecture seule)"
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/plan_decoupage.yml'
+      - 'plan_trigger.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+
+      - name: Installer Flutter 3.50.1
+        continue-on-error: true
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.1'
+
+      - name: Plan et base de référence
+        run: |
+          set +e
+          mkdir -p /tmp/res
+          F=lib/screens/chapter_view.dart
+          wc -l "$F" > /tmp/res/lignes.txt
+          echo "--- fichiers Dart de plus de 1000 lignes (hors données) ---" >> /tmp/res/lignes.txt
+          find lib -name '*.dart' ! -path 'lib/data/*' -exec wc -l {} + | sort -rn | awk '$1>1000' >> /tmp/res/lignes.txt
+          grep -n -E "^(import|export|part)" "$F" > /tmp/res/plan.txt
+          echo "--- declarations de premier niveau ---" >> /tmp/res/plan.txt
+          grep -n -E "^(abstract |final |sealed )?(class|mixin|extension|enum|typedef) |^[A-Za-z_<>\?,\. ]+ [_a-zA-Z0-9]+\(.*\) *(async)? *(\{|=>)|^const |^final |^@" "$F" >> /tmp/res/plan.txt
+          echo "--- membres (indentation 2) ---" >> /tmp/res/plan.txt
+          grep -n -E "^  [A-Za-z_<>\?,\.\[\] ]+ [_a-zA-Z0-9]+\(.*\) *(async)? *(\{|=>)$|^  (late |final |static |const )?[A-Za-z_<>\?,\.\[\] ]+ _[a-zA-Z0-9]+( =.*)?;$|^  @override" "$F" >> /tmp/res/plan.txt
+          flutter pub get > /tmp/res/pubget.log 2>&1
+          flutter analyze --no-fatal-warnings --no-fatal-infos > /tmp/res/analyze_base.log 2>&1
+          grep -c " error • " /tmp/res/analyze_base.log > /tmp/res/base_errors.txt
+          grep -c " warning • " /tmp/res/analyze_base.log > /tmp/res/base_warnings.txt
+          grep -c " info • " /tmp/res/analyze_base.log > /tmp/res/base_infos.txt
+          tail -n 5 /tmp/res/analyze_base.log > /tmp/res/analyze_tail.txt
+          mkdir -p /tmp/out && cp /tmp/res/*.txt /tmp/out/
+          git config user.name "h-ci"; git config user.email "ci@hmbtech.dev"
+          git checkout -B maj-results
+          rm -rf ci-results && mkdir ci-results && cp /tmp/out/* ci-results/
+          git add -f ci-results
+          git commit -m "ci: plan de découpage de chapter_view"
+          git push -f origin maj-results
