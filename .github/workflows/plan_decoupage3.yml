@@ -1,0 +1,53 @@
+name: "Plan de découpage defi_screens et character_search_screen (lecture seule)"
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/plan_decoupage3.yml'
+      - 'plan3_trigger.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+
+      - name: Plan
+        run: |
+          set +e
+          mkdir -p /tmp/out
+          for F in lib/defi/defi_screens.dart lib/screens/character_search_screen.dart; do
+            B=$(basename "$F" .dart)
+            python3 - "$F" > "/tmp/out/plan_$B.txt" <<'PY'
+          import sys
+          p = sys.argv[1]
+          lines = open(p, encoding='utf-8', errors='replace').read().split('\n')
+          print(p, len(lines), 'lignes')
+          for i, l in enumerate(lines, 1):
+              if not l.strip():
+                  continue
+              ind = len(l) - len(l.lstrip(' '))
+              s = l.strip()
+              if l.startswith(('import ', 'part ', 'export ')):
+                  print('%d: %s' % (i, s[:90]))
+              elif ind == 0 and not s.startswith(('}', ')', '//')) and (s.startswith(('class ', 'abstract ', 'mixin ', 'extension ', 'enum ', 'typedef ')) or '(' in s or '=' in s):
+                  print('%d: %s' % (i, s[:100]))
+              elif ind == 2 and not s.startswith(('}', ')', ']', '.', '//')) and ('(' in s or s.startswith('static ')) and not s.startswith(('return ', 'if ', 'for ')):
+                  print('%d:   %s' % (i, s[:90]))
+          PY
+          done
+          git config user.name "h-ci"; git config user.email "ci@hmbtech.dev"
+          git checkout -B maj-results
+          rm -rf ci-results && mkdir ci-results && cp /tmp/out/* ci-results/
+          git add -f ci-results
+          git commit -m "ci: plans de découpage defi et character_search"
+          git push -f origin maj-results
