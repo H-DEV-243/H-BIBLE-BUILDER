@@ -1,0 +1,209 @@
+name: "Finaliser le découpage de defi et character_search : correction, analyse, docs, fusion"
+
+# Exécuté une seule fois, sur maj-test, quand decoupage3_fin_trigger.txt change.
+# La branche decoupage-ecrans-2 a passé le contrôle des lignes (rien perdu) mais l'analyse a trouvé 1 erreur :
+# `[..._alphabet, ...]` (opérateur de déploiement) n'avait pas été préfixé par le nom de la classe d'état.
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/decoupage3_fin.yml'
+      - 'decoupage3_fin_trigger.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  fin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Référence (main)
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+          path: old
+
+      - name: Branche decoupage-ecrans-2
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'decoupage-ecrans-2'
+          path: repo
+          fetch-depth: 0
+
+      - name: Installer Flutter 3.50.1
+        continue-on-error: true
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.1'
+
+      - name: Corriger, analyser, documenter, fusionner
+        run: |
+          set +e
+          mkdir -p /tmp/res
+          W="$GITHUB_WORKSPACE"
+          cat > /tmp/helper.py <<'PY'
+          import subprocess
+
+          def now():
+              return subprocess.check_output(['date', '+%Y-%m-%d %H:%M'], env={'TZ': 'Africa/Kinshasa', 'PATH': '/usr/bin:/bin'}).decode().strip()
+
+          def rd(p):
+              s = open(p, encoding='utf-8', newline='').read()
+              crlf = '\r\n' in s
+              return s.replace('\r\n', '\n'), crlf
+
+          def wr(p, s, crlf):
+              if crlf:
+                  s = s.replace('\n', '\r\n')
+              open(p, 'w', encoding='utf-8', newline='').write(s)
+
+          def add_entry(kind, demande, fait, pourquoi, fichiers, verifie, suite):
+              p = 'docs/ai/AI_CHANGELOG.md'
+              s, crlf = rd(p)
+              m = '<!-- NOUVELLES ENTRÉES CI-DESSOUS -->'
+              e = ('\n\n### ' + now() + ' WAT — Claude (claude.ai · Sonnet 5.5, via workflow decoupage3_fin) — ' + kind + '\n'
+                   '- **Demande de Hans** : ' + demande + '\n'
+                   '- **Fait** : ' + fait + '\n'
+                   '- **Pourquoi** : ' + pourquoi + '\n'
+                   '- **Fichiers** : ' + fichiers + '\n'
+                   '- **Vérifié** : ' + verifie + '\n'
+                   '- **À savoir / suite** : ' + suite + '\n')
+              if m in s:
+                  wr(p, s.replace(m, m + e, 1), crlf)
+          PY
+
+          # Analyse de référence (main)
+          cd "$W/old"
+          flutter pub get > /tmp/res/pubget_old.log 2>&1
+          flutter analyze --no-fatal-warnings --no-fatal-infos > /tmp/res/before.log 2>&1
+
+          # Correction : [...NOM] -> [...Classe.NOM]
+          cd "$W/repo"
+          git config user.name "h-ci"
+          git config user.email "ci@hmbtech.dev"
+          python3 - <<'PY'
+          import re, glob, sys
+          sys.path.insert(0, '/tmp')
+          from helper import rd, wr
+          q = '_CharacterSearchScreenState'
+          rep = []
+          for p in sorted(glob.glob('lib/screens/character_search_screen/character_*.dart')):
+              s, crlf = rd(p)
+              t = re.sub(r'\.\.\.(_alphabet|_entryH|_headerH|_noteH|_padTop)\b', lambda m: '...' + q + '.' + m.group(1), s)
+              if t != s:
+                  rep.append('corrigé : ' + p)
+                  wr(p, t, crlf)
+          open('/tmp/res/fix_report.txt', 'w', encoding='utf-8').write('\n'.join(rep) + '\n')
+          PY
+          cat /tmp/res/fix_report.txt
+
+          flutter pub get > /tmp/res/pubget.log 2>&1
+          flutter analyze --no-fatal-warnings --no-fatal-infos > /tmp/res/after.log 2>&1
+          grep -c " error • " /tmp/res/after.log > /tmp/res/after_errors.txt
+          python3 - <<'PY'
+          import re, collections
+          def load(p):
+              c = collections.Counter()
+              for l in open(p, encoding='utf-8', errors='replace'):
+                  m = re.match(r'^\s*(error|warning|info) • (.*) • (\S+?):\d+:\d+ • (\S+)\s*$', l)
+                  if m:
+                      c[(m.group(1), m.group(2), m.group(4))] += 1
+              return c
+          b = load('/tmp/res/before.log')
+          a = load('/tmp/res/after.log')
+          new = a - b
+          gone = b - a
+          out = ['avant : %d problèmes, après : %d problèmes' % (sum(b.values()), sum(a.values())), 'nouveaux : %d, disparus : %d' % (sum(new.values()), sum(gone.values()))]
+          for k in list(new)[:15]:
+              out.append('  NOUVEAU : %s | %s | %s' % k)
+          open('/tmp/res/compare.txt', 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+          open('/tmp/res/analyze_ok.txt', 'w').write('OK' if sum(new.values()) == 0 else 'KO')
+          PY
+          cat /tmp/res/compare.txt
+
+          GOOD=0
+          if [ "$(cat /tmp/res/analyze_ok.txt)" = "OK" ] && [ "$(cat /tmp/res/after_errors.txt)" = "0" ]; then GOOD=1; fi
+          echo "bon=$GOOD" > /tmp/res/status.txt
+
+          if [ "$GOOD" = "1" ]; then
+            python3 - <<'PY'
+          import sys, os, re, glob
+          sys.path.insert(0, '/tmp')
+          W = os.environ['GITHUB_WORKSPACE']
+          from helper import rd, wr, add_entry
+          titles = {
+              'defi_helpers': 'Fonctions utilitaires (code de défi, champ de saisie, demande de code)',
+              'defi_home': "Écran d'accueil des défis",
+              'defi_create': "Création d'un défi",
+              'defi_share': "Partage d'un défi",
+              'defi_mine': 'Mes défis',
+              'defi_challenge': "Réponse à un défi",
+              'defi_result': "Résultat d'un défi",
+              'defi_answers': 'Liste des réponses',
+              'character_helpers': 'Fonctions utilitaires (normalisation, distance, format)',
+              'character_models': 'Modèles internes (_Entry, _Row, _LetterStop)',
+          }
+          cfg = [('lib/defi/defi_screens', 'lib/defi/defi_screens.dart'), ('lib/screens/character_search_screen', 'lib/screens/character_search_screen.dart')]
+          s, crlf = rd('docs/ai/PROJECT_MAP.md')
+          s += "\n## Autres écrans découpés en parties (2026-12-03)\n\nMême méthode (`part` / `extension`, même bibliothèque, aucun import modifié). Les membres `static` de l'état s'appellent avec le nom de la classe depuis les parties. Ouvre seulement la partie utile.\n"
+          resume = []
+          for folder, main in cfg:
+              old, _ = rd(W + '/old/' + main)
+              new_main, _ = rd(main)
+              n_old = len(old.split('\n'))
+              n_new = len(new_main.strip().split('\n'))
+              rows = []
+              for p in sorted(glob.glob(folder + '/*.dart')):
+                  t, _ = rd(p)
+                  name = os.path.basename(p)[:-5]
+                  title = titles.get(name)
+                  if title is None:
+                      m = re.search(r'^/// (.*?) — partie de', t, flags=re.M)
+                      title = m.group(1) if m else ''
+                  rows.append((name + '.dart', title, len(t.strip().split('\n'))))
+              s += '\n### `' + main + '` (' + str(n_old) + ' → ' + str(n_new) + ' lignes), parties dans `' + os.path.basename(folder) + '/`\n\n| Fichier | Contenu | Lignes |\n|---|---|---|\n'
+              for f, title, n in rows:
+                  s += '| `' + f + '` | ' + title + ' | ' + str(n) + ' |\n'
+              resume.append('%s : %d → %d lignes, %d parties' % (os.path.basename(main), n_old, n_new, len(rows)))
+          wr('docs/ai/PROJECT_MAP.md', s, crlf)
+          s, crlf = rd('AGENTS.md')
+          key = '- `settings_screen` et `favorites_screen` sont aussi découpés'
+          i = s.find(key)
+          if i >= 0:
+              j = s.find('\n', i)
+              s = s[:j + 1] + '- `defi_screens` et `character_search_screen` sont aussi découpés en parties (dossiers du même nom) : voir `PROJECT_MAP.md`.\n' + s[j + 1:]
+              wr('AGENTS.md', s, crlf)
+          cmp_ = open('/tmp/res/compare.txt', encoding='utf-8').read().strip().split('\n')[0]
+          add_entry('refactor',
+              'diviser aussi defi_screens et character_search_screen en plusieurs fichiers pour faciliter la maintenance.',
+              "code déplacé tel quel dans des parties (`part of`, et `extension` pour les méthodes de l'état) : " + ' ; '.join(resume) + ". Les membres `static` appelés depuis les extensions sont préfixés par le nom de la classe d'état (`_alphabet`, `_entryH`, `_headerH`, `_noteH`, `_padTop`), y compris après l'opérateur de déploiement `...`.",
+              'fichiers de 1 396 et 1 215 lignes, difficiles à lire et à maintenir.',
+              '`lib/defi/defi_screens.dart`, `lib/defi/defi_screens/*.dart`, `lib/screens/character_search_screen.dart`, `lib/screens/character_search_screen/*.dart`, `docs/ai/PROJECT_MAP.md`, `AGENTS.md`.',
+              "comparaison ligne par ligne avant/après (préfixes de membres statiques tolérés) : aucune ligne perdue ; `flutter analyze` du projet entier comparé à main : " + cmp_ + '. Pas de test sur appareil.',
+              "**À tester sur téléphone** : écrans des défis (créer, partager, répondre, résultat) et recherche de personnages (recherche, filtres, rail des lettres). Pour annuler : `git revert` du commit « découpe defi_screens et character_search_screen ».")
+          PY
+            git add lib docs AGENTS.md
+            git commit -m "fix+docs: préfixe des membres statiques après '...', carte du projet et journal (découpage defi et character_search)"
+            git push -f origin HEAD:refs/heads/decoupage-ecrans-2 && echo "push_branche=ok" >> /tmp/res/status.txt || echo "push_branche=ECHEC" >> /tmp/res/status.txt
+            git push origin HEAD:main && echo "push_main=ok" >> /tmp/res/status.txt || echo "push_main=ECHEC" >> /tmp/res/status.txt
+          else
+            echo "push_main=NON (analyse non passée)" >> /tmp/res/status.txt
+          fi
+          cat /tmp/res/status.txt
+
+          mkdir -p /tmp/out
+          for f in /tmp/res/*.log; do tail -n 40 "$f" > "/tmp/out/$(basename "$f")"; done
+          cp /tmp/res/*.txt /tmp/out/ 2>/dev/null
+          git checkout -B maj-results
+          rm -rf ci-results && mkdir ci-results
+          cp /tmp/out/* ci-results/
+          git add -f ci-results
+          git commit -m "ci: résultats de la finalisation du découpage defi et character_search"
+          git push -f origin maj-results
