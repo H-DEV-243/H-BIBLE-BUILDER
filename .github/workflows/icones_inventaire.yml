@@ -1,0 +1,73 @@
+name: "Inventaire des icônes de l'app (lecture seule)"
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/icones_inventaire.yml'
+      - 'icones_inventaire_trigger.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  inventaire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+
+      - name: Inventaire
+        run: |
+          set +e
+          mkdir -p /tmp/out
+          python3 - <<'PY'
+          import re, glob, collections
+          names = collections.Counter()
+          where = collections.defaultdict(collections.Counter)
+          files_icon_ctor = collections.Counter()
+          imports = collections.Counter()
+          other = collections.Counter()
+          for p in sorted(glob.glob('lib/**/*.dart', recursive=True)):
+              s = open(p, encoding='utf-8', errors='replace').read()
+              for m in re.finditer(r'\bIcons\.([A-Za-z0-9_]+)', s):
+                  names[m.group(1)] += 1
+                  where[m.group(1)][p] += 1
+              n = len(re.findall(r'(?<![A-Za-z0-9_])Icon\(', s))
+              if n:
+                  files_icon_ctor[p] = n
+              for l in s.split('\n'):
+                  if l.startswith('import ') and "package:flutter/" in l:
+                      imports[l.strip()] += 1
+              for k in ('CupertinoIcons', 'ImageIcon', 'IconTheme', 'AnimatedIcon', 'SvgPicture', 'IconData(', 'Icons.'):
+                  other[k] += s.count(k)
+          out = []
+          out.append('== Icons.* distincts : %d, utilisations : %d' % (len(names), sum(names.values())))
+          for k, c in names.most_common():
+              top = ', '.join('%s×%d' % (f.replace('lib/', ''), n) for f, n in where[k].most_common(4))
+              out.append('%4d  %-34s %s' % (c, k, top))
+          out.append('')
+          out.append('== Fichiers avec "Icon(" (constructeur) : %d fichiers, %d appels' % (len(files_icon_ctor), sum(files_icon_ctor.values())))
+          for f, n in files_icon_ctor.most_common():
+              out.append('%4d  %s' % (n, f))
+          out.append('')
+          out.append('== Imports flutter (formes)')
+          for k, c in imports.most_common():
+              out.append('%4d  %s' % (c, k))
+          out.append('')
+          out.append('== Autres : ' + ', '.join('%s=%d' % kv for kv in other.items()))
+          open('/tmp/out/icones_inventaire.txt', 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+          PY
+          grep -rn "IconData" lib --include=*.dart | grep -v "^lib/data" | head -60 > /tmp/out/icones_icondata_params.txt
+          grep -rln "^part of" lib --include=*.dart | wc -l > /tmp/out/icones_nb_parts.txt
+          ls assets > /tmp/out/icones_assets_ls.txt
+          git config user.name "h-ci"; git config user.email "ci@hmbtech.dev"
+          git checkout -B maj-results
+          rm -rf ci-results && mkdir ci-results && cp /tmp/out/* ci-results/
+          git add -f ci-results
+          git commit -m "ci: inventaire des icônes"
+          git push -f origin maj-results
