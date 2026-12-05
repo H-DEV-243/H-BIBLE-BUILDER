@@ -1,6 +1,6 @@
-import 'package:flutter/foundation.dart';
+// ignore_for_file: deprecated_member_use
+
 import 'package:flutter/material.dart' as m;
-import 'package:flutter/painting.dart';
 import 'package:flutter/widgets.dart' hide Icon;
 import 'package:flutter_svg/flutter_svg.dart';
 
@@ -113,7 +113,6 @@ class Icon extends StatelessWidget {
     this.textDirection,
     this.applyTextScaling,
     this.blendMode,
-    this.fontVariations,
   });
 
   final IconData? icon;
@@ -128,7 +127,6 @@ class Icon extends StatelessWidget {
   final TextDirection? textDirection;
   final bool? applyTextScaling;
   final BlendMode? blendMode;
-  final List<FontVariation>? fontVariations;
 
   @override
   Widget build(BuildContext context) {
@@ -172,6 +170,5 @@ class Icon extends StatelessWidget {
         textDirection: textDirection,
         applyTextScaling: applyTextScaling,
         blendMode: blendMode,
-        fontVariations: fontVariations,
       );
 }

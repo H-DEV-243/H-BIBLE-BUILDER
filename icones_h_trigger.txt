@@ -1,1 +1,1 @@
-icones H 2026-12-05
+icones H 2026-12-05 (essai 2 : h_icons.dart corrige)
