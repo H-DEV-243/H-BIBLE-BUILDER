@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+<svg width="32" height="32" version="1.1" viewBox="0 0 8.4667 8.4667" xmlns="http://www.w3.org/2000/svg">
+ <g transform="matrix(.35903 0 0 .35903 -1.6666 -1.6798)" fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round">
+  <path transform="matrix(.85731 -.5148 .50185 .86496 0 0)" d="m10.982 27.365a7.505 7.4647 0 0 1-8.2178 1.4131 7.505 7.4647 0 0 1-4.4568-7.0111 7.505 7.4647 0 0 1 4.8076-6.7779 7.505 7.4647 0 0 1 8.1355 1.8247" stroke-width="2.0001" style="paint-order:fill markers stroke"/>
+  <path transform="matrix(-.5148 -.85731 .86496 -.50185 0 0)" d="m-16.497 10.839a7.505 7.4647 0 0 1-5.9111 2.0192 7.505 7.4647 0 0 1-5.3985-3.1325" stroke-dasharray="0.188041, 2.82062" stroke-width="1.8804" style="paint-order:fill markers stroke"/>
+  <path d="m21.163 21.358 3.1401 3.1129" stroke-width="2" style="paint-order:fill markers stroke"/>
+ </g>
+</svg>

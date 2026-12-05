@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+<svg width="32" height="32" version="1.1" viewBox="0 0 8.4667 8.4667" xmlns="http://www.w3.org/2000/svg">
+ <g transform="matrix(1.2887 0 0 1.2887 -1.3215 -.057623)">
+  <g fill-opacity="0" stroke="#000" stroke-linecap="round" stroke-linejoin="round">
+   <path d="m5.6273 5.3537h-2.6341v-3.4038h2.6341" stroke-width=".52917" style="paint-order:fill markers stroke"/>
+   <path d="m5.6273 1.9499v3.1894" stroke-dasharray="0.0529167, 0.582084" stroke-width=".52917" style="paint-order:fill markers stroke"/>
+   <g>
+    <g stroke-width=".52917">
+     <path d="m4.3103 0.90653-0.87232 1.0434" style="paint-order:fill markers stroke"/>
+     <path d="m4.3103 0.90653 0.87232 1.0434" style="paint-order:fill markers stroke"/>
+     <path d="m3.6176 2.6341h1.3855" style="paint-order:fill markers stroke"/>
+     <path d="m3.6176 3.3872h1.3855" style="paint-order:fill markers stroke"/>
+    </g>
+    <path d="m3.6603 4.1906-0.034209 0.49603 0.49603-0.017105z" stroke-width=".18521" style="paint-order:fill markers stroke"/>
+    <path d="m3.8741 4.4386 0.34061-0.34061h0.71131" stroke-width=".52917" style="paint-order:fill markers stroke"/>
+   </g>
+  </g>
+ </g>
+</svg>

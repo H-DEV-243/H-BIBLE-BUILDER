@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+<svg width="32" height="32" version="1.1" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+ <g fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round">
+  <path d="m17.007 6.6918-8.9541 9.1791h17.065" stroke-opacity=".99574" stroke-width="2" style="paint-order:fill markers stroke"/>
+  <path transform="matrix(.96224 0 0 .96224 -.015137 4.6239)" d="m17.643 2.1026 8.4759 9.5857" stroke-dasharray="0.01999506,2.99925314" stroke-width="1.9995" style="paint-order:fill markers stroke"/>
+  <g stroke-width="1.924">
+   <path transform="translate(1.0066 5.5929)" d="m9.4159 13.484-0.13712 7.7247" style="paint-order:fill markers stroke"/>
+   <path transform="translate(1.0066 5.5929)" d="m9.3245 21.209h3.3824" style="paint-order:fill markers stroke"/>
+   <path d="m13.714 26.801 0.04571-7.7247" style="paint-order:fill markers stroke"/>
+   <path transform="translate(10.194 5.5929)" d="m9.4159 13.484-0.13712 7.7247" style="paint-order:fill markers stroke"/>
+   <path transform="translate(10.194 5.5929)" d="m9.3245 21.209h3.3824" style="paint-order:fill markers stroke"/>
+   <path d="m22.901 26.801 0.04571-7.7247" style="paint-order:fill markers stroke"/>
+  </g>
+ </g>
+</svg>

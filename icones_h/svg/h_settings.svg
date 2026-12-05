@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+<svg width="32" height="32" version="1.1" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+ <g transform="matrix(1.1517 0 0 1.1517 -1.5391 -2.2414)" fill-opacity="0" stroke="#000" stroke-linecap="round" stroke-linejoin="round">
+  <path transform="scale(-1,1)" d="m-24.301 18.54a9.4707 9.3414 0 0 1 0.87337-7.3887 9.4707 9.3414 0 0 1 6.0684-4.4168" stroke-dasharray="0.2, 3" stroke-width="2" style="paint-order:fill markers stroke"/>
+  <path d="m22.8 21.459a9.4707 9.3414 0 0 1-11.941 2.6638 9.4707 9.3414 0 0 1-4.6281-11.179 9.4707 9.3414 0 0 1 10.418-6.3416" stroke-dasharray="3.6" stroke-width="2" style="paint-order:fill markers stroke"/>
+  <g stroke-width="1.5">
+   <ellipse cx="15.235" cy="15.838" rx="5.4328" ry="5.3586" style="paint-order:fill markers stroke"/>
+   <path d="m5.9615 13.943 3.9514 0.82032" style="paint-order:fill markers stroke"/>
+   <path d="m6.035 18.055 3.9191-0.95914" style="paint-order:fill markers stroke"/>
+   <path d="m7.1347 20.678 3.4392-2.0873" style="paint-order:fill markers stroke"/>
+   <path d="m10.049 23.655 2.1868-3.3484" style="paint-order:fill markers stroke"/>
+   <path d="m12.986 25.105 0.97002-4.0587" style="paint-order:fill markers stroke"/>
+   <path d="m17.019 25.013-0.74906-3.9137" style="paint-order:fill markers stroke"/>
+   <path d="m19.922 23.956-1.9745-3.4744" style="paint-order:fill markers stroke"/>
+   <path d="m22.8 21.459-3.2069-2.4205" style="paint-order:fill markers stroke"/>
+   <path d="m16.649 6.6017-0.59363 3.9395" style="paint-order:fill markers stroke"/>
+   <path d="m12.605 6.5419 1.1534 4.1396" style="paint-order:fill markers stroke"/>
+   <path d="m10.046 8.0241 2.1882 3.3475" style="paint-order:fill markers stroke"/>
+   <path d="m6.7227 11.291 3.7223 2.0192" style="paint-order:fill markers stroke"/>
+  </g>
+ </g>
+</svg>

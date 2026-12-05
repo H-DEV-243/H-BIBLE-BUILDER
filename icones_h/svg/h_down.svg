@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+<svg width="32" height="32" version="1.1" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+ <g transform="matrix(1.2209 0 0 1.2209 -3.5351 -6.2186)" fill-opacity="0" stroke="#000" stroke-linecap="round" stroke-linejoin="round">
+  <path d="m15.612 21.851-3.6525-3.7495 2.8444-0.06465-0.25859-7.8869h3.1677" stroke-width="1.5345"/>
+  <g stroke-width="1.534">
+   <path d="m15.612 21.851 4.6869-3.7495-2.8444-0.06465 0.25859-7.8869h-3.1677" stroke-dasharray="0.4602, 2.301"/>
+   <path d="m8.7919 23.273c0.43098 0.90505 0.86195 1.8101 2.0633 2.3057 1.2014 0.49562 3.173 0.58182 5.1448 0.66801"/>
+   <path transform="matrix(-1,0,0,1,32,0)" d="m8.7919 23.273c0.43098 0.90505 0.86195 1.8101 2.0633 2.3057 1.2014 0.49562 3.173 0.58182 5.1448 0.66801" stroke-dasharray="0.4602, 2.301"/>
+  </g>
+ </g>
+</svg>

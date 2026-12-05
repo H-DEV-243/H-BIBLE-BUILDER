@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+<svg width="32" height="32" version="1.1" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+ <g transform="matrix(1.1461 0 0 1.1461 -2.338 -4.8714)" fill-opacity="0" stroke="#000" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+  <path d="m8.4211 8.4211c0.02339 3.4854-0.21053 12.07-0.21053 12.07l7.7895 7.5088v-12z"/>
+  <path d="m23.579 8.4211c-0.02339 3.4854 0.21053 12.07 0.21053 12.07l-7.7895 7.5088v-12z" stroke-dasharray="0.8, 3"/>
+  <g>
+   <path d="m10.881 14.657 2.379 2.3356"/>
+   <path d="m21.084 14.875-2.379 2.3356"/>
+   <path d="m10.916 18.657 2.379 2.3356"/>
+   <path d="m21.084 18.657-2.379 2.3356"/>
+  </g>
+ </g>
+</svg>
