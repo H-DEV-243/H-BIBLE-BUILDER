@@ -1,0 +1,159 @@
+name: "Icônes H 2 : remplacer les SVG, bibliothèque + galerie + activation à distance, analyser, fusionner"
+
+# Exécuté sur maj-test quand icones_h2_trigger.txt change.
+# Remplace les 18 SVG de Hans par les nouvelles vectorisations (vérifiées par empreinte), réécrit h_icons.dart (registre, HIcon),
+# ajoute la galerie et le drapeau features.h_icons (Firestore), compare flutter analyze avec main,
+# fusionne sur main seulement s'il n'y a aucun nouveau problème.
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/icones_h2.yml'
+      - 'icones_h2_trigger.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  icones:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Builder (sources des icônes)
+        uses: actions/checkout@v4
+        with:
+          path: builder
+
+      - name: Référence (main)
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+          path: main
+
+      - name: Branche icones-h2
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+          path: repo
+          fetch-depth: 0
+
+      - name: Installer Flutter 3.50.1
+        continue-on-error: true
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.1'
+
+      - name: Appliquer, analyser, fusionner
+        run: |
+          set +e
+          mkdir -p /tmp/res
+          W="$GITHUB_WORKSPACE"
+          cat > /tmp/helper.py <<'PY'
+          import subprocess
+
+          def now():
+              return subprocess.check_output(['date', '+%Y-%m-%d %H:%M'], env={'TZ': 'Africa/Kinshasa', 'PATH': '/usr/bin:/bin'}).decode().strip()
+
+          def rd(p):
+              s = open(p, encoding='utf-8', newline='').read()
+              crlf = '\r\n' in s
+              return s.replace('\r\n', '\n'), crlf
+
+          def wr(p, s, crlf):
+              if crlf:
+                  s = s.replace('\n', '\r\n')
+              open(p, 'w', encoding='utf-8', newline='').write(s)
+
+          def add_entry(kind, demande, fait, pourquoi, fichiers, verifie, suite):
+              p = 'docs/ai/AI_CHANGELOG.md'
+              s, crlf = rd(p)
+              m = '<!-- NOUVELLES ENTRÉES CI-DESSOUS -->'
+              e = ('\n\n### ' + now() + ' WAT — Claude (claude.ai · Sonnet 5.5, via workflow icones_h2) — ' + kind + '\n'
+                   '- **Demande de Hans** : ' + demande + '\n'
+                   '- **Fait** : ' + fait + '\n'
+                   '- **Pourquoi** : ' + pourquoi + '\n'
+                   '- **Fichiers** : ' + fichiers + '\n'
+                   '- **Vérifié** : ' + verifie + '\n'
+                   '- **À savoir / suite** : ' + suite + '\n')
+              if m in s:
+                  wr(p, s.replace(m, m + e, 1), crlf)
+          PY
+
+          # Analyse de référence (main)
+          cd "$W/main"
+          flutter pub get > /tmp/res/pubget_main.log 2>&1
+          flutter analyze --no-fatal-warnings --no-fatal-infos > /tmp/res/before.log 2>&1
+
+          # Application
+          cd "$W/repo"
+          git config user.name "h-ci"
+          git config user.email "ci@hmbtech.dev"
+          git checkout -B icones-h2
+          ICONES_SRC="$W/builder/icones_h2" python3 "$W/builder/icones_h2/apply.py" > /tmp/res/apply_stdout.txt 2>&1
+          echo "apply_exit=$?" > /tmp/res/status.txt
+          cat /tmp/res/apply_stdout.txt
+
+          flutter pub get > /tmp/res/pubget.log 2>&1
+          flutter analyze --no-fatal-warnings --no-fatal-infos > /tmp/res/after.log 2>&1
+          grep -c " error • " /tmp/res/after.log > /tmp/res/after_errors.txt
+          python3 - <<'PY'
+          import re, collections
+          def load(p):
+              c = collections.Counter()
+              for l in open(p, encoding='utf-8', errors='replace'):
+                  m = re.match(r'^\s*(error|warning|info) • (.*) • (\S+?):\d+:\d+ • (\S+)\s*$', l)
+                  if m:
+                      c[(m.group(1), m.group(2), m.group(4))] += 1
+              return c
+          b = load('/tmp/res/before.log')
+          a = load('/tmp/res/after.log')
+          new = a - b
+          gone = b - a
+          out = ['avant : %d problèmes, après : %d problèmes' % (sum(b.values()), sum(a.values())), 'nouveaux : %d, disparus : %d' % (sum(new.values()), sum(gone.values()))]
+          for k in list(new)[:25]:
+              out.append('  NOUVEAU : %s | %s | %s' % k)
+          open('/tmp/res/compare.txt', 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+          open('/tmp/res/analyze_ok.txt', 'w').write('OK' if sum(new.values()) == 0 else 'KO')
+          PY
+          cat /tmp/res/compare.txt
+          grep " error • " /tmp/res/after.log | head -30 > /tmp/res/after_errors_detail.txt
+          grep -E "^\s*(error|warning|info) • " /tmp/res/after.log | grep -E "h_icons|settings_sections|settings_screen\.dart|app_settings|main\.dart" | head -30 > /tmp/res/after_icones_detail.txt
+
+          GOOD=0
+          if [ "$(cat /tmp/res/analyze_ok.txt)" = "OK" ] && [ "$(cat /tmp/res/after_errors.txt)" = "0" ] && grep -q "apply_exit=0" /tmp/res/status.txt; then GOOD=1; fi
+          echo "bon=$GOOD" >> /tmp/res/status.txt
+
+          if [ "$GOOD" = "1" ]; then
+            python3 "$W/builder/icones_h2/docs.py" > /tmp/res/docs_stdout.txt 2>&1
+          fi
+
+          git add -A assets/h_icons lib pubspec.yaml docs scripts
+          if git diff --cached --quiet; then
+            echo "rien à commiter" >> /tmp/res/status.txt
+          else
+            git commit -m "feat(icônes): bibliothèque H v2 (nouveaux SVG, registre, galerie) + activation à distance features.h_icons"
+          fi
+          git push -f origin HEAD:refs/heads/icones-h2 && echo "push_branche=ok" >> /tmp/res/status.txt || echo "push_branche=ECHEC" >> /tmp/res/status.txt
+          if [ "$GOOD" = "1" ]; then
+            git push origin HEAD:main && echo "push_main=ok" >> /tmp/res/status.txt || echo "push_main=ECHEC" >> /tmp/res/status.txt
+          else
+            echo "push_main=NON (vérification non passée)" >> /tmp/res/status.txt
+          fi
+          cat /tmp/res/status.txt
+
+          # Résultats
+          mkdir -p /tmp/out
+          for f in /tmp/res/*.log; do tail -n 60 "$f" > "/tmp/out/$(basename "$f")"; done
+          cp /tmp/res/*.txt /tmp/out/ 2>/dev/null
+          git checkout -B maj-results
+          rm -rf ci-results && mkdir ci-results
+          cp /tmp/out/* ci-results/
+          git add -f ci-results
+          git commit -m "ci: résultats de l'ajout des icônes H (v2)"
+          git push -f origin maj-results
