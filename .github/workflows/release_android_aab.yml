@@ -79,6 +79,19 @@ jobs:
 
       # (Plus de release GitHub pour l'AAB : il part uniquement sur Google Play.)
 
+      # 🗂️ Rapports R8 (mapping.txt, missing_rules.txt, usage.txt...) et symboles Dart :
+      # nécessaires pour mesurer l'obscurcissement et lire les crashs. Aucun secret dedans.
+      - name: Sauvegarder les rapports R8 et les symboles Dart 🗂️
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapports-r8-et-symboles-${{ github.run_number }}
+          path: |
+            build/app/outputs/mapping/release/
+            build/native-debug-symbols/
+          if-no-files-found: warn
+          retention-days: 90
+
       - name: Setup Ruby (pour Fastlane) 💎
         uses: ruby/setup-ruby@v1
         with:

@@ -18,6 +18,14 @@
 
 <!-- NOUVELLES ENTRÉES CI-DESSOUS -->
 
+### 2026-12-07 05:23 WAT — Claude (claude.ai · Sonnet 5.5) — build
+- **Demande de Hans** : analyser les règles ProGuard/R8 et les amener « à 100 % » sans casser l'app ; Hans a accepté d'ajouter la sauvegarde des rapports.
+- **Fait** : ajout, dans `release_android_aab.yml`, d'une étape `upload-artifact` (après « Build AAB », avant Fastlane, `if: always()`) qui sauvegarde `build/app/outputs/mapping/release/` (mapping.txt, missing_rules.txt…) et `build/native-debug-symbols/` (symboles Dart de `--split-debug-info`), 90 jours.
+- **Pourquoi** : impossible de mesurer l'obscurcissement ni de lire les crashs Dart sans ces fichiers ; durcir `proguard-rules.pro` à l'aveugle risque de refaire planter l'app au démarrage (voir ADR-0001 de H_BIBLE). Aucune règle ProGuard modifiée.
+- **Fichiers** : `.github/workflows/release_android_aab.yml`, `docs/ai/AI_CHANGELOG.md`.
+- **Vérifié** : lecture de `release_android_aab.yml`, `proguard-rules.pro`, `build.gradle.kts`, `AndroidManifest.xml`, `gradle.properties`, des 3 classes Kotlin. YAML relu ; aucun run lancé par moi. Le push sur ce workflow déclenche un build (piste interne uniquement, pas de production).
+- **À savoir / suite** : après le build, télécharger l'artefact `rapports-r8-et-symboles-<n°>` (onglet Actions) et lire `missing_rules.txt` ; durcir ensuite seulement les règles prouvées inutiles, avec test sur téléphone. Les symboles Dart sont à conserver pour chaque version publiée.
+
 ### 2026-12-02 20:53 WAT — Claude (claude.ai · Sonnet 5.5) — docs
 - **Demande de Hans** : mettre en place la documentation et les journaux d'agents IA dans les dépôts, pour économiser les tokens.
 - **Fait** : création de `AGENTS.md` (+ `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`), de ce journal, de `docs/WORKFLOWS.md` ; réécriture du `README.md` (c'était une copie de celui d'un site Next.js, sans rapport avec ce dépôt).
