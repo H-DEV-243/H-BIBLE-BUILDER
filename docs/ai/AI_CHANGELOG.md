@@ -18,6 +18,15 @@
 
 <!-- NOUVELLES ENTRÉES CI-DESSOUS -->
 
+### 2026-12-10 16:43 GMT — GPT-6 — docs
+- **Demande de Hans** : définir une règle pour que les IA créent un workflow ponctuel puis le suppriment après exécution.
+- **Fait** : documentation d'un cycle de vie temporaire sur branche dédiée, avec déclenchement par push, auto-suppression en dernière étape et nettoyage manuel de secours.
+- **Pourquoi** : éviter l'accumulation de workflows dans l'onglet Actions sans toucher aux six workflows permanents.
+- **Fichiers** : `README.md`, `docs/ai/AI_CHANGELOG.md`.
+- **Vérifié** : lecture des consignes, du README et de la documentation des workflows sur `main`; contenu relu. Aucun workflow créé ni exécuté.
+- **À savoir / suite** : la suppression automatique dépend de `contents: write` sur la branche temporaire et doit être vérifiée après chaque run.
+
+
 ### 2026-12-10 16:16 GMT — GPT-6 — fix
 - **Demande de Hans** : corriger l'affichage des workflows et rétablir leur lancement manuel dans GitHub Actions.
 - **Fait** : mise entre guillemets YAML des six valeurs `name:` préfixées par [01] à [06].
