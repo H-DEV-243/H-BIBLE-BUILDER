@@ -1,4 +1,4 @@
-name: Web Deploy
+name: [02] WEB — Compilation et déploiement
 
 on:
   push:

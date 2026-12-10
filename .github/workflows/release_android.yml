@@ -1,4 +1,4 @@
-name: Android Build & Release
+name: [03] ANDROID — Build APK
 
 on:
   push:

@@ -18,6 +18,15 @@
 
 <!-- NOUVELLES ENTRÉES CI-DESSOUS -->
 
+### 2026-12-10 16:07 GMT — GPT-6 — chore
+- **Demande de Hans** : préfixer les six workflows GitHub Actions par un numéro pour les rendre faciles à repérer et à ordonner.
+- **Fait** : ajout des préfixes [01] à [06] dans les noms affichés des workflows ; mise à jour du tableau documentaire. Aucun déclencheur, job, secret ou paramètre de publication modifié.
+- **Pourquoi** : faciliter le repérage des workflows dans l'onglet Actions.
+- **Fichiers** : les six fichiers de `.github/workflows/`, `docs/WORKFLOWS.md`, `docs/ai/AI_CHANGELOG.md`.
+- **Vérifié** : comparaison textuelle ciblée ; aucune exécution de workflow ni validation YAML automatisée lancée.
+- **À savoir / suite** : changements préparés sur une branche dédiée et soumis en PR ; ne pas fusionner sans accepter les déclenchements existants sur `main` (déploiement Web, APK et AAB interne).
+
+
 ### 2026-12-10 09:45 WAT — Claude (claude.ai · Sonnet 5.5) — build
 - **Demande de Hans** : lancer le build Android (piste interne Play) après la migration `material_ui` / `cupertino_ui`, la lecture des `.bin` sur le Web et le passage de `flutter analyze` à 0.
 - **Fait** : ajout d'un commentaire dans `release_android_aab.yml` (avant l'étape « Build AAB ») pour déclencher le workflow, qui surveille son propre fichier. Aucun autre changement.

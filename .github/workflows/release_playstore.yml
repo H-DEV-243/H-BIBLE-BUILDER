@@ -1,4 +1,4 @@
-name: 🚀 Play Store — Gestion des versions et mise en production
+name: [06] PLAY STORE — Promotion et production
 
 run-name: "Play Store · ${{ inputs.action }}${{ inputs.dry_run && ' · simulation' || '' }}"
 
