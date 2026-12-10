@@ -1,4 +1,4 @@
-name: [02] WEB — Compilation et déploiement
+name: "[02] WEB — Compilation et déploiement"
 
 on:
   push:
