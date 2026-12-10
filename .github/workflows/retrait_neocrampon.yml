@@ -1,0 +1,89 @@
+name: "Retrait : supprimer la branche feat/neo-crampon et journaliser"
+
+# Ne s'exécute que sur la branche maj-test.
+# Supprime la branche feat/neo-crampon de H_BIBLE (jamais fusionnée dans main) sur demande de Hans,
+# puis ajoute une entrée au journal IA de main. Aucune publication.
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/retrait_neocrampon.yml'
+      - 'retrait_neocrampon_trigger.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  retrait:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Supprimer la branche et journaliser
+        env:
+          GH_PRIVATE_TOKEN: ${{ secrets.GH_PRIVATE_TOKEN }}
+        run: |
+          set +e
+          mkdir -p /tmp/res
+          git clone -q "https://x-access-token:${GH_PRIVATE_TOKEN}@github.com/H-DEV-243/H_BIBLE.git" /tmp/repo
+          cd /tmp/repo
+          git config user.name "h-ci"
+          git config user.email "ci@hmbtech.dev"
+
+          git ls-remote origin refs/heads/feat/neo-crampon > /tmp/res/avant.txt
+          cat /tmp/res/avant.txt
+          AVANT=$(wc -l < /tmp/res/avant.txt)
+          echo "branche_presente_avant=$AVANT" > /tmp/res/status.txt
+
+          # Garde-fou : la branche ne doit pas être dans main
+          if git merge-base --is-ancestor origin/feat/neo-crampon origin/main; then echo "deja_dans_main=oui" >> /tmp/res/status.txt; else echo "deja_dans_main=non" >> /tmp/res/status.txt; fi
+          git ls-tree -r --name-only origin/main | grep -i crampon > /tmp/res/crampon_dans_main.txt
+          echo "fichiers_crampon_dans_main=$(wc -l < /tmp/res/crampon_dans_main.txt)" >> /tmp/res/status.txt
+
+          if grep -q "fichiers_crampon_dans_main=0" /tmp/res/status.txt && [ "$AVANT" = "1" ]; then
+            git push origin --delete feat/neo-crampon && echo "suppression=ok" >> /tmp/res/status.txt || echo "suppression=ECHEC" >> /tmp/res/status.txt
+          else
+            echo "suppression=NON (garde-fou)" >> /tmp/res/status.txt
+          fi
+          git ls-remote origin refs/heads/feat/neo-crampon > /tmp/res/apres.txt
+          echo "branche_presente_apres=$(wc -l < /tmp/res/apres.txt)" >> /tmp/res/status.txt
+
+          cat > /tmp/journal.py <<'PYEOF'
+          import os, sys
+          p = 'docs/ai/AI_CHANGELOG.md'
+          s = open(p, encoding='utf-8', newline='').read()
+          marker = '<!-- NOUVELLES ENTRÉES CI-DESSOUS -->'
+          if s.count(marker) != 1:
+              print('ECHEC marqueur journal')
+              sys.exit(1)
+          entry = (
+              '### %s WAT — Claude (claude.ai · Sonnet 5.5, via workflow retrait_neocrampon) — chore\n'
+              '- **Demande de Hans** : vérifier si la source Néo-Crampon contient les paroles de Jésus ; sinon retirer tout le travail de GPT-6 sur Néo-Crampon.\n'
+              '- **Fait** : diagnostic de la source officielle `francl_usfm.zip` (SHA-256 conforme à celui épinglé dans `import_neocrampon_usfm.py`) : **0 marqueur `\\wj`**, donc les paroles de Jésus ne sont pas balisées ; l\'importateur supprimait d\'ailleurs tous les marqueurs USFM. Branche `feat/neo-crampon` (dernier commit `1985c609a42d816ab91a310d2b6b81701c47f689`, une quarantaine de commits du 10 déc., jamais fusionnée) supprimée.\n'
+              '- **Pourquoi** : sans paroles de Jésus en couleur, la version n\'aurait pas la parité avec LSG, Darby et LIN ; Hans a demandé de tout retirer dans ce cas.\n'
+              '- **Fichiers** : aucun fichier de main touché hors ce journal (main ne contenait rien sur Néo-Crampon).\n'
+              '- **Vérifié** : `git ls-tree` de main : 0 fichier « crampon » ; `git ls-remote` après suppression : voir `ci-results/status.txt` sur `maj-results`.\n'
+              '- **À savoir / suite** : pour restaurer : `git branch feat/neo-crampon 1985c609a42d816ab91a310d2b6b81701c47f689` (le commit peut rester récupérable côté GitHub un temps, sans garantie). Une Bible Néo-Crampon exigerait une source avec paroles de Jésus balisées (`\\wj`) ou un alignement manuel avec les plages existantes.'
+          ) % os.environ['DATE_KIN']
+          s = s.replace(marker, marker + '\n\n\n' + entry, 1)
+          open(p, 'w', encoding='utf-8', newline='').write(s)
+          print('journal : entrée ajoutée')
+          PYEOF
+
+          if grep -q "suppression=ok" /tmp/res/status.txt; then
+            git checkout -q main
+            export DATE_KIN="$(TZ=Africa/Kinshasa date '+%Y-%m-%d %H:%M')"
+            python3 /tmp/journal.py > /tmp/res/journal.txt 2>&1
+            echo "journal_exit=$?" >> /tmp/res/status.txt
+            git add docs/ai/AI_CHANGELOG.md
+            git commit -q -m "docs: journal IA, retrait de la branche feat/neo-crampon"
+            git push -q origin HEAD:main && echo "push_main=ok" >> /tmp/res/status.txt || echo "push_main=ECHEC" >> /tmp/res/status.txt
+          fi
+          cat /tmp/res/status.txt
+
+          git checkout -q -B maj-results origin/maj-results 2>/dev/null || git checkout -q -B maj-results
+          rm -rf ci-results && mkdir ci-results
+          cp /tmp/res/*.txt ci-results/
+          git add -f ci-results
+          git commit -q -m "ci: retrait feat/neo-crampon"
+          git push -f -q origin maj-results
