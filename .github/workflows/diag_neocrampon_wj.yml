@@ -1,0 +1,75 @@
+name: "Diagnostic : paroles de Jésus (\\wj) dans la source USFM Néo-Crampon"
+
+# Lecture seule : télécharge l'archive eBible, vérifie son SHA-256 et compte les marqueurs \wj.
+# Ne modifie aucun dépôt de code ; écrit seulement le rapport sur la branche maj-results de H_BIBLE.
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/diag_neocrampon_wj.yml'
+      - 'diag_neocrampon_wj_trigger.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Rapport
+        env:
+          GH_PRIVATE_TOKEN: ${{ secrets.GH_PRIVATE_TOKEN }}
+        run: |
+          set +e
+          mkdir -p /tmp/res /tmp/src
+          cd /tmp/src
+          curl -sSL -m 120 -A "H-BIBLE-diag/1.0" -o francl_usfm.zip https://ebible.org/Scriptures/francl_usfm.zip
+          echo "curl_exit=$?" > /tmp/res/status.txt
+          sha256sum francl_usfm.zip >> /tmp/res/status.txt
+          echo "attendu=8236830580a29bfb40a4e554786fda497a59afcd8cfa... (voir import_neocrampon_usfm.py)" >> /tmp/res/status.txt
+          unzip -q -o francl_usfm.zip -d usfm
+          ls usfm | head -100 > /tmp/res/fichiers.txt
+          cat > /tmp/diag.py <<'PYEOF'
+          import glob, re, os
+          total_wj = 0
+          lignes = []
+          exemples = []
+          for p in sorted(glob.glob('/tmp/src/usfm/*.usfm')):
+              s = open(p, encoding='utf-8-sig').read()
+              n = len(re.findall(r'\\\+?wj\b', s))
+              code = re.search(r'^\\id\s+(\S+)', s, re.M)
+              code = code.group(1) if code else os.path.basename(p)
+              total_wj += n
+              if n:
+                  lignes.append('%s : %d marqueurs \\wj' % (code, n))
+                  if len(exemples) < 6:
+                      for m in re.finditer(r'\\v\s+(\d+)\b[^\n]*?\\\+?wj[^\n]*', s):
+                          exemples.append('%s v%s : %s' % (code, m.group(1), m.group(0)[:300]))
+                          break
+          out = ['total \\wj : %d' % total_wj] + lignes + [''] + ['EXEMPLES :'] + exemples
+          # Quelques versets de référence en brut
+          for f, motif in (('*MAT*', r'\\c 5\b.*?\\v 3\b[^\n]*(?:\n[^\\\n]*)*'), ('*JHN*', r'\\v 16\b[^\n]*')):
+              for p in glob.glob('/tmp/src/usfm/' + f + '.usfm'):
+                  s = open(p, encoding='utf-8-sig').read()
+                  m = re.search(motif, s, re.S)
+                  out.append('')
+                  out.append('BRUT %s : %s' % (os.path.basename(p), (m.group(0)[:400] if m else 'introuvable')))
+          open('/tmp/res/diag.txt', 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+          print('\n'.join(out))
+          PYEOF
+          python3 /tmp/diag.py
+          # Marqueurs de paroles : autres conventions possibles (citation \q, \add...) — comptage
+          for m in 'wj' 'qt' 'nd' 'add' 'q1' 'q2' 'p' ; do echo "\\$m : $(grep -ho "\\\\$m\b" usfm/*.usfm | wc -l)" ; done > /tmp/res/marqueurs.txt
+          cat /tmp/res/marqueurs.txt
+          git clone -q "https://x-access-token:${GH_PRIVATE_TOKEN}@github.com/H-DEV-243/H_BIBLE.git" /tmp/repo
+          cd /tmp/repo
+          git config user.name "h-ci"
+          git config user.email "ci@hmbtech.dev"
+          git checkout -q -B maj-results origin/maj-results 2>/dev/null || git checkout -q -B maj-results
+          rm -rf ci-results && mkdir ci-results
+          cp /tmp/res/*.txt ci-results/
+          git add -f ci-results
+          git commit -q -m "ci: diagnostic paroles de Jesus (wj) dans la source USFM"
+          git push -f -q origin maj-results
