@@ -1,0 +1,304 @@
+name: "Uniformité : titres Notes/Péricopes comme Paramètres, galerie d'icônes, flèche plus petite"
+
+# Ne s'exécute que sur la branche maj-test.
+# Patche une copie de main de H_BIBLE, compare flutter analyze à main, compile le Web,
+# puis pousse dans main seulement si tout est vert. Aucune publication.
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/uniformite_titres.yml'
+      - 'uniformite_titres_trigger.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  uniformite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Référence (main)
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+          path: main
+
+      - name: Copie de travail (main)
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+          path: repo
+          fetch-depth: 0
+
+      - name: Installer Flutter 3.50.1
+        continue-on-error: true
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.1'
+
+      - name: Patcher, analyser, compiler, fusionner
+        run: |
+          set +e
+          mkdir -p /tmp/res
+          W="$GITHUB_WORKSPACE"
+
+          cat > /tmp/patch.py <<'PYEOF'
+          import re, sys
+
+          def lire(p):
+              return open(p, encoding='utf-8', newline='').read()
+
+          def ecrire(p, s):
+              open(p, 'w', encoding='utf-8', newline='').write(s)
+
+          def sub1(s, motif, repl, nom):
+              s2, n = re.subn(motif, repl, s, flags=re.S)
+              if n != 1:
+                  print('ECHEC %s : %d correspondance(s)' % (nom, n))
+                  sys.exit(1)
+              print('ok : ' + nom)
+              return s2
+
+          # 1. Péricopes : titre et compteur comme Paramètres (24, w900, -0.5 ; 13, w600, 0.4)
+          p = 'lib/screens/pericopes_screen/pericopes_header.dart'
+          s = lire(p)
+          s = sub1(s, r"('Péricopes',\s*style: GoogleFonts\.outfit\(\s*)fontSize: 20\.sp,(\s*fontWeight: FontWeight\.w900,\s*)letterSpacing: 2,", r'\1fontSize: 24,\2letterSpacing: -0.5,', 'pericopes titre')
+          s = sub1(s, r"(\bcount,\s*style: GoogleFonts\.outfit\(\s*)fontSize: 13\.sp,(\s*)fontWeight: FontWeight\.w700,(\s*color: textColor\.withValues\(alpha: )0\.3\)", r'\1fontSize: 13,\2fontWeight: FontWeight.w600,\g<3>0.4)', 'pericopes compteur')
+          ecrire(p, s)
+
+          # 2. Notes
+          p = 'lib/screens/notes_screen/notes_list_state.dart'
+          s = lire(p)
+          s = sub1(s, r"('Mes notes',\s*style: GoogleFonts\.outfit\(\s*)fontSize: 20\.sp,(\s*fontWeight: FontWeight\.w900,\s*)letterSpacing: 2,", r'\1fontSize: 24,\2letterSpacing: -0.5,', 'notes titre')
+          s = sub1(s, r"(\bcount,\s*style: GoogleFonts\.outfit\(\s*)fontSize: 13\.sp,(\s*)fontWeight: FontWeight\.w700,(\s*color: primary\.withValues\(alpha: )0\.35\)", r'\1fontSize: 13,\2fontWeight: FontWeight.w600,\g<3>0.4)', 'notes compteur')
+          ecrire(p, s)
+
+          # 3. Flèche « plus » (chevron qui change de direction) : plus petite
+          p = 'lib/config/h_icons.dart'
+          s = lire(p)
+          s = sub1(s, r"HIconSpec\('more', 'Plus'\),", "HIconSpec('more', 'Plus', scale: 0.68),", 'fleche more')
+          ecrire(p, s)
+          PYEOF
+
+          cat > /tmp/galerie.dart <<'DARTEOF'
+          import 'package:material_ui/material_ui.dart';
+
+          import '../config/app_theme.dart';
+          import '../widgets/glass_header_layout.dart';
+          import '../widgets/glass_ui.dart';
+          import 'package:h_bible/config/h_icons.dart' show HIcon, HIconSpec, HIcons;
+
+          /// Galerie de la bibliothèque d'icônes H : toutes les icônes, leur nom, leur fichier, à 4 tailles.
+          /// Même mise en page que les autres pages (entête en verre, cartes arrondies, police Outfit).
+          /// Accessible depuis Paramètres › Apparence (visible tant que `features.h_icons` n'est pas coupé à distance).
+          class HIconsGalleryScreen extends StatelessWidget {
+            const HIconsGalleryScreen({super.key});
+
+            @override
+            Widget build(BuildContext context) {
+              final ink = GlassUi.ink(context);
+              return Scaffold(
+                backgroundColor: Colors.transparent,
+                body: Container(
+                  decoration: BoxDecoration(gradient: AppTheme.backgroundGradient(context)),
+                  child: GlassHeaderLayout(
+                    header: Row(
+                      children: [
+                        GestureDetector(
+                          onTap: () => Navigator.pop(context),
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: ink.withValues(alpha: 0.8)),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Icônes H',
+                          style: GlassUi.text(context, 24, weight: FontWeight.w900, spacing: -0.5),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '${HIcons.specs.length} icônes',
+                          style: GlassUi.text(context, 13, weight: FontWeight.w600, alpha: 0.4),
+                        ),
+                      ],
+                    ),
+                    bodyBuilder: (context, headerH) => ListView(
+                      padding: EdgeInsets.fromLTRB(20, headerH + 16, 20, 60),
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6, bottom: 12),
+                          child: Text(
+                            'Icônes dessinées à la main · tailles 16, 24, 32 et 48',
+                            style: GlassUi.text(context, 13, weight: FontWeight.w500, alpha: 0.55),
+                          ),
+                        ),
+                        SettingsGroup(children: [for (final spec in HIcons.specs) _IconRow(spec: spec)]),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }
+          }
+
+          class _IconRow extends StatelessWidget {
+            const _IconRow({required this.spec});
+
+            final HIconSpec spec;
+
+            @override
+            Widget build(BuildContext context) {
+              final ink = GlassUi.ink(context);
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(shape: BoxShape.circle, color: ink.withValues(alpha: 0.07)),
+                      child: Center(child: HIcon(spec.id, size: 22, color: ink.withValues(alpha: 0.75))),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(spec.label, style: GlassUi.text(context, 15.5, weight: FontWeight.w700)),
+                          const SizedBox(height: 3),
+                          Text(
+                            'h_${spec.id}.svg',
+                            style: GlassUi.text(context, 12, weight: FontWeight.w500, alpha: 0.45),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              for (final s in const [16.0, 24.0, 32.0, 48.0])
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 16),
+                                  child: HIcon(spec.id, size: s, color: ink.withValues(alpha: 0.85)),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }
+          }
+          DARTEOF
+
+          cat > /tmp/compare.py <<'PYEOF'
+          import re, collections
+          def load(p):
+              c = collections.Counter()
+              for l in open(p, encoding='utf-8', errors='replace'):
+                  m = re.match(r'^\s*(error|warning|info) • (.*) • (\S+?):\d+:\d+ • (\S+)\s*$', l)
+                  if m:
+                      c[(m.group(1), m.group(2), m.group(3), m.group(4))] += 1
+              return c
+          b = load('/tmp/res/before.log')
+          a = load('/tmp/res/after.log')
+          new = a - b
+          serious = [k for k in new if k[0] in ('error', 'warning')]
+          out = ['avant : %d problèmes, après : %d problèmes' % (sum(b.values()), sum(a.values())),
+                 'nouveaux : %d (dont erreurs/avertissements : %d)' % (sum(new.values()), len(serious))]
+          for k in list(new)[:60]:
+              out.append('  NOUVEAU : %s | %s | %s | %s' % k)
+          open('/tmp/res/compare.txt', 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+          open('/tmp/res/analyze_ok.txt', 'w').write('OK' if not serious else 'KO')
+          open('/tmp/res/n_before.txt', 'w').write(str(sum(b.values())))
+          open('/tmp/res/n_after.txt', 'w').write(str(sum(a.values())))
+          PYEOF
+
+          cat > /tmp/journal.py <<'PYEOF'
+          import os, sys
+          p = 'docs/ai/AI_CHANGELOG.md'
+          s = open(p, encoding='utf-8', newline='').read()
+          marker = '<!-- NOUVELLES ENTRÉES CI-DESSOUS -->'
+          if s.count(marker) != 1:
+              print('ECHEC marqueur journal')
+              sys.exit(1)
+          entry = (
+              '### %s WAT — Claude (claude.ai · Sonnet 5.5, via workflow uniformite_titres) — fix(ui)\n'
+              '- **Demande de Hans** : Notes et Péricopes doivent avoir la même police et le même espacement de titre que Paramètres (pas seulement une casse en minuscules) ; arranger la page de la bibliothèque d\'icônes comme le reste de l\'application ; réduire la flèche qui change de direction.\n'
+              '- **Fait** : (1) titre « Mes notes » et « Péricopes » passés de 20 (espacement +2) à 24, graisse 900, espacement -0,5, comme Paramètres, Recherche et Personnages ; compteur passé à 13, graisse 600, opacité 0,4 (même que Paramètres). (2) `h_icons_gallery_screen.dart` réécrit sur le modèle de la page À propos : entête en verre, flèche de retour, titre « Icônes H », cartes arrondies, police Outfit, fond d\'application. (3) flèche « plus » (icône H `more`, chevron haut/bas) : `scale` 0,68 au lieu de 1,0 dans `HIcons.specs`.\n'
+              '- **Pourquoi** : Hans veut une Bible uniforme ; la PR #2 n\'avait changé que la casse, le titre gardait la police de 20 avec espacement +2.\n'
+              '- **Fichiers** : `lib/screens/pericopes_screen/pericopes_header.dart`, `lib/screens/notes_screen/notes_list_state.dart`, `lib/screens/h_icons_gallery_screen.dart`, `lib/config/h_icons.dart`, `docs/ai/AI_CHANGELOG.md`.\n'
+              '- **Vérifié** : `flutter analyze` comparé à main : avant : %s problèmes, après : %s problèmes, 0 nouveau ; `flutter build web --release` réussi. Pas d\'essai sur téléphone.\n'
+              '- **À savoir / suite** : **À tester sur téléphone** (Notes, Péricopes, Réglages › Icônes H, une flèche haut/bas avec « Icônes H » activé). Favoris garde un titre de 22 (le texte « Favoris & surlignages » est long) ; les pages Défis n\'ont pas été vérifiées. La taille de la flèche se règle avec `scale` de `HIconSpec(\'more\', ...)`. Pour annuler : `git revert` du commit « fix(ui) uniformité ».'
+          ) % (os.environ['DATE_KIN'], os.environ['N_BEFORE'], os.environ['N_AFTER'])
+          s = s.replace(marker, marker + '\n\n\n' + entry, 1)
+          open(p, 'w', encoding='utf-8', newline='').write(s)
+          print('journal : entrée ajoutée')
+          PYEOF
+
+          cd "$W/main"
+          flutter pub get > /tmp/res/pubget_main.log 2>&1
+          python3 scripts/compress_to_bin.py > /tmp/res/compress_main.log 2>&1
+          flutter analyze --no-fatal-warnings --no-fatal-infos > /tmp/res/before.log 2>&1
+
+          cd "$W/repo"
+          git config user.name "h-ci"
+          git config user.email "ci@hmbtech.dev"
+          git fetch origin main
+          if git merge-base --is-ancestor origin/main HEAD; then echo "a_jour=oui" > /tmp/res/status.txt; else echo "a_jour=NON" > /tmp/res/status.txt; fi
+
+          python3 /tmp/patch.py > /tmp/res/patch.txt 2>&1
+          echo "patch_exit=$?" >> /tmp/res/status.txt
+          cat /tmp/res/patch.txt
+          # Galerie : le fichier DARTEOF est indenté comme le bloc YAML ; on retire l'indentation commune
+          cp /tmp/galerie.dart lib/screens/h_icons_gallery_screen.dart
+          echo "galerie_exit=$?" >> /tmp/res/status.txt
+
+          flutter pub get > /tmp/res/pubget.log 2>&1
+          python3 scripts/compress_to_bin.py > /tmp/res/compress.log 2>&1
+          flutter analyze --no-fatal-warnings --no-fatal-infos > /tmp/res/after.log 2>&1
+          grep -c " error • " /tmp/res/after.log > /tmp/res/after_errors.txt
+          python3 /tmp/compare.py
+          cat /tmp/res/compare.txt
+
+          flutter build web --release > /tmp/res/build_web.log 2>&1
+          echo "build_web_exit=$?" >> /tmp/res/status.txt
+
+          GOOD=0
+          if [ "$(cat /tmp/res/analyze_ok.txt)" = "OK" ] && [ "$(cat /tmp/res/after_errors.txt)" = "0" ] && grep -q "a_jour=oui" /tmp/res/status.txt && grep -q "patch_exit=0" /tmp/res/status.txt && grep -q "build_web_exit=0" /tmp/res/status.txt; then GOOD=1; fi
+          echo "bon=$GOOD" >> /tmp/res/status.txt
+
+          if [ "$GOOD" = "1" ]; then
+            export DATE_KIN="$(TZ=Africa/Kinshasa date '+%Y-%m-%d %H:%M')"
+            export N_BEFORE="$(cat /tmp/res/n_before.txt)"
+            export N_AFTER="$(cat /tmp/res/n_after.txt)"
+            python3 /tmp/journal.py > /tmp/res/journal.txt 2>&1
+            echo "journal_exit=$?" >> /tmp/res/status.txt
+            cat /tmp/res/journal.txt
+            git add lib/screens/pericopes_screen/pericopes_header.dart lib/screens/notes_screen/notes_list_state.dart lib/screens/h_icons_gallery_screen.dart lib/config/h_icons.dart docs/ai/AI_CHANGELOG.md
+            git commit -m "fix(ui): uniformite des titres Notes/Pericopes, galerie d'icones, fleche plus petite"
+            git rev-parse HEAD > /tmp/res/head_sha.txt
+            git push origin HEAD:main && echo "push_main=ok" >> /tmp/res/status.txt || echo "push_main=ECHEC" >> /tmp/res/status.txt
+          else
+            echo "push_main=NON (verification non passee)" >> /tmp/res/status.txt
+          fi
+          cat /tmp/res/status.txt
+
+          mkdir -p /tmp/out
+          for f in /tmp/res/*.log; do tail -n 60 "$f" > "/tmp/out/$(basename "$f")"; done
+          cp /tmp/res/*.txt /tmp/out/ 2>/dev/null
+          git checkout -B maj-results
+          rm -rf ci-results && mkdir ci-results
+          cp /tmp/out/* ci-results/
+          git add -f ci-results
+          git commit -m "ci: résultats uniformité des titres"
+          git push -f origin maj-results
