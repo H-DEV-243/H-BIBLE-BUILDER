@@ -1,4 +1,4 @@
-name: Auto Sync Firestore to Build
+name: [01] FIREBASE — Synchronisation Firestore
 
 on:
   schedule:

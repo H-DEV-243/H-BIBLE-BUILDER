@@ -1,4 +1,4 @@
-name: Android Build & Release AAB
+name: [04] ANDROID — Build AAB / Piste interne
 
 on:
   push:

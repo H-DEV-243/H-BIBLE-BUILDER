@@ -4,12 +4,12 @@ Dépôt de build et de publication de H-BIBLE (`com.h.h_bible`). Le code de l'ap
 
 | Workflow | Rôle | Déclenchement |
 |----------|------|---------------|
-| `release_android_aab.yml` | Compile l'AAB (Flutter 3.50.1, Java 21), régénère les `.bin`, lit la version dans Firestore, envoie sur la piste **interne** via Fastlane | Push sur `main` touchant `android/**`, `lib/**`, `pubspec.yaml`, `trigger_build.txt` ou ce workflow ; manuel |
-| `release_playstore.yml` | Gestion des versions : promouvoir interne → production (confirmation `PUBLIER`), passer à 100 %, arrêter le déploiement, lister les versions | Manuel uniquement |
-| `release_android.yml` | Build Android (rôle exact à confirmer) | À confirmer |
-| `library_playstore.yml` | Mise à jour de `PLAY_LIBRARY.md` (liste des versions Google Play) — à confirmer | À confirmer |
-| `deploy_web.yml` | Déploiement web — à confirmer | À confirmer |
-| `auto_sync_firestore.yml` | Synchronisation Firestore — à confirmer | À confirmer |
+| `[04] ANDROID — Build AAB / Piste interne` (`release_android_aab.yml`) | Compile l'AAB (Flutter 3.50.1, Java 21), régénère les `.bin`, lit la version dans Firestore, envoie sur la piste **interne** via Fastlane | Push sur `main` touchant `android/**`, `lib/**`, `pubspec.yaml`, `trigger_build.txt` ou ce workflow ; manuel |
+| `[06] PLAY STORE — Promotion et production` (`release_playstore.yml`) | Gestion des versions : promouvoir interne → production (confirmation `PUBLIER`), passer à 100 %, arrêter le déploiement, lister les versions | Manuel uniquement |
+| `[03] ANDROID — Build APK` (`release_android.yml`) | Build Android (rôle exact à confirmer) | À confirmer |
+| `[05] PLAY STORE — Bibliothèque des versions` (`library_playstore.yml`) | Mise à jour de `PLAY_LIBRARY.md` (liste des versions Google Play) — à confirmer | À confirmer |
+| `[02] WEB — Compilation et déploiement` (`deploy_web.yml`) | Déploiement web — à confirmer | À confirmer |
+| `[01] FIREBASE — Synchronisation Firestore` (`auto_sync_firestore.yml`) | Synchronisation Firestore — à confirmer | À confirmer |
 
 ## Scripts
 - `scripts/play_tracks.py` : liste, promotion, pourcentage et arrêt sur les pistes Google Play.
