@@ -18,6 +18,14 @@
 
 <!-- NOUVELLES ENTRÉES CI-DESSOUS -->
 
+### 2026-12-10 09:45 WAT — Claude (claude.ai · Sonnet 5.5) — build
+- **Demande de Hans** : lancer le build Android (piste interne Play) après la migration `material_ui` / `cupertino_ui`, la lecture des `.bin` sur le Web et le passage de `flutter analyze` à 0.
+- **Fait** : ajout d'un commentaire dans `release_android_aab.yml` (avant l'étape « Build AAB ») pour déclencher le workflow, qui surveille son propre fichier. Aucun autre changement.
+- **Pourquoi** : pas de déclenchement manuel disponible depuis cet outil ; modifier ce fichier ne déclenche que ce workflow (`deploy_web.yml` et `release_android.yml` ne surveillent pas ce fichier), donc ni publication Web ni APK GitHub.
+- **Fichiers** : `.github/workflows/release_android_aab.yml`, `docs/ai/AI_CHANGELOG.md`.
+- **Vérifié** : lecture des trois workflows concernés et de leurs filtres `paths`. Résultat du build à lire dans l'onglet Actions : non connu au moment de l'écriture.
+- **À savoir / suite** : le build part sur la piste **interne** uniquement ; aucune promotion en production (elle exige la confirmation « PUBLIER » dans `release_playstore.yml`). À tester sur téléphone : démarrage de l'app (réglage R8 d'AGP 9, ADR-0001) et apparence après la migration Material.
+
 ### 2026-12-07 05:23 WAT — Claude (claude.ai · Sonnet 5.5) — build
 - **Demande de Hans** : analyser les règles ProGuard/R8 et les amener « à 100 % » sans casser l'app ; Hans a accepté d'ajouter la sauvegarde des rapports.
 - **Fait** : ajout, dans `release_android_aab.yml`, d'une étape `upload-artifact` (après « Build AAB », avant Fastlane, `if: always()`) qui sauvegarde `build/app/outputs/mapping/release/` (mapping.txt, missing_rules.txt…) et `build/native-debug-symbols/` (symboles Dart de `--split-debug-info`), 90 jours.

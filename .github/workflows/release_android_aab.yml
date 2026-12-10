@@ -73,6 +73,8 @@ jobs:
         id: calc_version_code
         run: echo "VERSION_CODE=$((10084 + ${{ github.run_number }}))" >> $GITHUB_OUTPUT
 
+      # 2026-12-10 : build de vérification après la migration material_ui / cupertino_ui
+      # (piste interne uniquement, aucune promotion en production).
       - name: Build AAB
         run: |
           flutter build appbundle --release --obfuscate --split-debug-info=build/native-debug-symbols --build-name=${{ steps.get_version.outputs.VERSION }} --build-number=${{ steps.calc_version_code.outputs.VERSION_CODE }}
