@@ -1,4 +1,4 @@
-name: [03] ANDROID — Build APK
+name: "[03] ANDROID — Build APK"
 
 on:
   push:

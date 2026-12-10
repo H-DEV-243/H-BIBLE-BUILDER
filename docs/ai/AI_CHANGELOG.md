@@ -18,6 +18,14 @@
 
 <!-- NOUVELLES ENTRÉES CI-DESSOUS -->
 
+### 2026-12-10 16:16 GMT — GPT-6 — fix
+- **Demande de Hans** : corriger l'affichage des workflows et rétablir leur lancement manuel dans GitHub Actions.
+- **Fait** : mise entre guillemets YAML des six valeurs `name:` préfixées par [01] à [06].
+- **Pourquoi** : les crochets non cités rendaient les déclarations YAML invalides ; les exécutions déclenchées par la fusion échouaient avant le démarrage des jobs et GitHub affichait le chemin du fichier au lieu du nom.
+- **Fichiers** : les six fichiers de `.github/workflows/`, `docs/ai/AI_CHANGELOG.md`.
+- **Vérifié** : correction textuelle préparée ; validation YAML et exécution GitHub à effectuer après fusion.
+- **À savoir / suite** : aucun déclencheur, job, secret ou paramètre de publication modifié. Aucun lancement de promotion Play Store.
+
 ### 2026-12-10 16:07 GMT — GPT-6 — chore
 - **Demande de Hans** : préfixer les six workflows GitHub Actions par un numéro pour les rendre faciles à repérer et à ordonner.
 - **Fait** : ajout des préfixes [01] à [06] dans les noms affichés des workflows ; mise à jour du tableau documentaire. Aucun déclencheur, job, secret ou paramètre de publication modifié.
