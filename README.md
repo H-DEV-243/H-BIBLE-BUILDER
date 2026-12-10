@@ -27,7 +27,6 @@ Dépôt des **workflows GitHub Actions** qui compilent et publient l'application
       - name: Supprimer ce workflow temporaire
         if: always()
         env:
-          GH_TOKEN: ${{ github.token }}
           WORKFLOW_FILE: .github/workflows/ia-SUJET.yml
           BRANCH_NAME: ${{ github.ref_name }}
         run: |
