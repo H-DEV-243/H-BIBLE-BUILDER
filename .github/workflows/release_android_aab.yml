@@ -1,4 +1,4 @@
-name: [04] ANDROID — Build AAB / Piste interne
+name: "[04] ANDROID — Build AAB / Piste interne"
 
 on:
   push:
