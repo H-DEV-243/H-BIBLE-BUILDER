@@ -41,7 +41,7 @@ Dépôt des **workflows GitHub Actions** qui compilent et publient l'application
           fi
 ```
 
-Le `GITHUB_TOKEN` fourni par GitHub est utilisé par le checkout pour pousser le commit. La variable `GH_TOKEN` ci-dessus n'est pas nécessaire à Git lui-même ; ne l'ajouter que si une commande GitHub CLI en a besoin. Le push de nettoyage effectué avec `GITHUB_TOKEN` ne déclenche normalement pas un nouveau workflow `push`, ce qui évite une boucle.
+Le `GITHUB_TOKEN` fourni par GitHub est utilisé par le checkout pour pousser le commit. Le push de nettoyage effectué avec `GITHUB_TOKEN` ne déclenche normalement pas un nouveau workflow `push`, ce qui évite une boucle.
 
 ### Interdictions et garde-fous
 
