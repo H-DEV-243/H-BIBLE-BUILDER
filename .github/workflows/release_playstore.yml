@@ -1,4 +1,4 @@
-name: [06] PLAY STORE — Promotion et production
+name: "[06] PLAY STORE — Promotion et production"
 
 run-name: "Play Store · ${{ inputs.action }}${{ inputs.dry_run && ' · simulation' || '' }}"
 
