@@ -18,6 +18,15 @@
 
 <!-- NOUVELLES ENTRÉES CI-DESSOUS -->
 
+### 2026-12-10 ⚠ heure non vérifiée GMT — GPT-6 — docs
+- **Demande de Hans** : séparer les workflows d'opérations des workflows de compilation et de publication dans un dépôt dédié.
+- **Fait** : préparation de la mise à jour du README et du catalogue pour réserver H-BIBLE-BUILDER aux six workflows permanents ; lien vers H-BIBLE-OPERATIONS ajouté.
+- **Pourquoi** : éviter de mélanger maintenance ponctuelle et chaîne de build/publication.
+- **Fichiers** : `README.md`, `docs/WORKFLOWS.md`, `docs/ai/AI_CHANGELOG.md`.
+- **Vérifié** : documentation source et règles AGENTS.md relues ; changements préparés sur une branche dédiée.
+- **À savoir / suite** : PR à examiner avant fusion. Le dépôt H-BIBLE-OPERATIONS a été constaté public ; le rendre privé avant d'y transférer des automatisations utilisant `GH_PRIVATE_TOKEN`.
+
+
 ### 2026-12-10 16:16 GMT — GPT-6 — fix
 - **Demande de Hans** : corriger l'affichage des workflows et rétablir leur lancement manuel dans GitHub Actions.
 - **Fait** : mise entre guillemets YAML des six valeurs `name:` préfixées par [01] à [06].

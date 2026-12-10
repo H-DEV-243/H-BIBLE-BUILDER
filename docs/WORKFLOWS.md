@@ -1,6 +1,6 @@
 # Workflows
 
-Dépôt de build et de publication de H-BIBLE (`com.h.h_bible`). Le code de l'application est dans `H-DEV-243/H_BIBLE`, récupéré par les workflows avec le secret `GH_PRIVATE_TOKEN`.
+Dépôt exclusivement consacré aux builds et publications de H-BIBLE (`com.h.h_bible`). Le code de l'application est dans `H-DEV-243/H_BIBLE`. Les opérations ponctuelles de maintenance sont gérées dans [H-BIBLE-OPERATIONS](https://github.com/H-DEV-243/H-BIBLE-OPERATIONS).
 
 | Workflow | Rôle | Déclenchement |
 |----------|------|---------------|
@@ -23,3 +23,11 @@ Dépôt de build et de publication de H-BIBLE (`com.h.h_bible`). Le code de l'ap
 
 ## Voir aussi
 Documentation de l'app : dépôt `H_BIBLE`, `docs/RELEASE.md`.
+
+
+## Séparation des responsabilités
+
+- **Ce dépôt** : les six workflows permanents [01] à [06] de compilation, déploiement, synchronisation de livraison et gestion Play Store.
+- **[H-BIBLE-OPERATIONS](https://github.com/H-DEV-243/H-BIBLE-OPERATIONS)** : maintenance, nettoyage, inventaires, découpage, réparations, vérifications et migrations ponctuelles.
+
+Les workflows de ce dépôt ne doivent pas être utilisés comme emplacement pour des opérations ponctuelles sans rapport avec les builds/publications.
