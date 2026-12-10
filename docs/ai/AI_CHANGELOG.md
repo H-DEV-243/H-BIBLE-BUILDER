@@ -18,7 +18,7 @@
 
 <!-- NOUVELLES ENTRÉES CI-DESSOUS -->
 
-### 2026-12-10 ⚠ heure GMT non vérifiée — GPT-6 — chore
+### 2026-12-10 16:07 GMT — GPT-6 — chore
 - **Demande de Hans** : préfixer les six workflows GitHub Actions par un numéro pour les rendre faciles à repérer et à ordonner.
 - **Fait** : ajout des préfixes [01] à [06] dans les noms affichés des workflows ; mise à jour du tableau documentaire. Aucun déclencheur, job, secret ou paramètre de publication modifié.
 - **Pourquoi** : faciliter le repérage des workflows dans l'onglet Actions.
