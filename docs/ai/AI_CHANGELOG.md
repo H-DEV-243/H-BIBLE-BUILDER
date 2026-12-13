@@ -18,6 +18,14 @@
 
 <!-- NOUVELLES ENTRÉES CI-DESSOUS -->
 
+### 2026-12-13 ⚠ heure non vérifiée GMT — GPT-6 — fix
+- **Demande de Hans** : annuler les commits ajoutant les caches et les nouvelles tentatives au build Android après l'échec du workflow.
+- **Fait** : restauration de la configuration Flutter et de la commande Build AAB antérieures ; retrait des ajouts de cache Gradle/Flutter/npm et de la boucle de nouvelles tentatives. L'entrée initiale est conservée pour l'historique.
+- **Pourquoi** : la configuration du cache Flutter a provoqué `flutter: command not found` dans le build suivant.
+- **Fichiers** : `.github/workflows/release_android_aab.yml`, `docs/ai/AI_CHANGELOG.md`.
+- **Vérifié** : contrôle textuel du retour arrière ; validation YAML et build non lancés.
+- **À savoir / suite** : retour arrière soumis dans une PR ; il faudra fusionner cette PR pour restaurer `main`.
+
 ### 2026-12-13 18:26 GMT — GPT-6 — build
 - **Demande de Hans** : ajouter la mise en cache des dépendances utilisées par le build Android et une reprise progressive en cas de HTTP 429.
 - **Fait** : activation du cache Gradle (dépendances et wrapper), du cache Pub/Flutter et du cache de téléchargement npm ; ajout de 4 tentatives maximum pour le build AAB, avec attentes de 15, 30 puis 60 secondes uniquement lorsque les logs signalent HTTP 429.

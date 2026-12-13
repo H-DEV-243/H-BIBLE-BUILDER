@@ -34,19 +34,12 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-          cache: gradle
-          cache-dependency-path: |
-            android/**/*.gradle*
-            android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
           flutter-version: '3.50.1'
-          cache: true
-          cache-key: ${{ runner.os }}-flutter-${{ hashFiles('pubspec.lock') }}
-          cache-path: ~/.pub-cache
 
       - name: Decode Keystore
         run: |
@@ -61,14 +54,6 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
-
-      - name: Cache npm packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ hashFiles('scripts/get_version.js') }}
-          restore-keys: |
-            ${{ runner.os }}-npm-
 
       - name: Get Version from Firestore
         id: get_version
@@ -91,39 +76,8 @@ jobs:
       # 2026-12-10 : build de vérification après la migration material_ui / cupertino_ui
       # (piste interne uniquement, aucune promotion en production).
       - name: Build AAB
-        shell: bash
         run: |
-          set -o pipefail
-          for attempt in 1 2 3 4; do
-            log_file="$(mktemp)"
-            echo "Build AAB — tentative ${attempt}/4"
-
-            set +e
-            flutter build appbundle --release --obfuscate --split-debug-info=build/native-debug-symbols --build-name=${{ steps.get_version.outputs.VERSION }} --build-number=${{ steps.calc_version_code.outputs.VERSION_CODE }} 2>&1 | tee "$log_file"
-            build_status=${PIPESTATUS[0]}
-            set -e
-
-            if [ "$build_status" -eq 0 ]; then
-              rm -f "$log_file"
-              exit 0
-            fi
-
-            if grep -Eiq 'HTTP[[:space:]]*429|429[[:space:]]+Too Many Requests|Too Many Requests' "$log_file"; then
-              rm -f "$log_file"
-              if [ "$attempt" -lt 4 ]; then
-                delay=$((15 * (2 ** (attempt - 1))))
-                echo "Maven/Gradle a répondu HTTP 429. Nouvelle tentative dans ${delay}s."
-                sleep "$delay"
-              else
-                echo "Échec après 4 tentatives à cause de HTTP 429."
-                exit "$build_status"
-              fi
-            else
-              echo "Échec du build sans HTTP 429 : aucune nouvelle tentative."
-              rm -f "$log_file"
-              exit "$build_status"
-            fi
-          done
+          flutter build appbundle --release --obfuscate --split-debug-info=build/native-debug-symbols --build-name=${{ steps.get_version.outputs.VERSION }} --build-number=${{ steps.calc_version_code.outputs.VERSION_CODE }}
 
       # (Plus de release GitHub pour l'AAB : il part uniquement sur Google Play.)
 
