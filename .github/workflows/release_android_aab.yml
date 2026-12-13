@@ -90,7 +90,7 @@ jobs:
 
       # 2026-12-10 : build de vérification après la migration material_ui / cupertino_ui
       # (piste interne uniquement, aucune promotion en production).
-      - name: Build AAB (retry HTTP 429)
+      - name: Build AAB
         shell: bash
         run: |
           set -o pipefail
