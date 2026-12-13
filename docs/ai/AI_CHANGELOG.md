@@ -18,6 +18,14 @@
 
 <!-- NOUVELLES ENTRÉES CI-DESSOUS -->
 
+### 2026-12-13 18:26 GMT — GPT-6 — build
+- **Demande de Hans** : ajouter la mise en cache des dépendances utilisées par le build Android et une reprise progressive en cas de HTTP 429.
+- **Fait** : activation du cache Gradle (dépendances et wrapper), du cache Pub/Flutter et du cache de téléchargement npm ; ajout de 4 tentatives maximum pour le build AAB, avec attentes de 15, 30 puis 60 secondes uniquement lorsque les logs signalent HTTP 429.
+- **Pourquoi** : réutiliser les dépendances entre les exécutions et absorber les limitations temporaires de Maven Central sans relancer les erreurs de compilation ordinaires.
+- **Fichiers** : `.github/workflows/release_android_aab.yml`, `docs/ai/AI_CHANGELOG.md`.
+- **Vérifié** : contrôle textuel du patch ; validation YAML et exécution du workflow non lancées.
+- **À savoir / suite** : les caches Actions restent soumis à l'expiration GitHub après 7 jours sans accès et à l'éviction liée au stockage ; aucune étape de publication ni aucun secret n'a été modifié.
+
 ### 2026-12-10 ⚠ heure non vérifiée GMT — GPT-6 — docs
 - **Demande de Hans** : séparer les workflows d'opérations des workflows de compilation et de publication dans un dépôt dédié.
 - **Fait** : préparation de la mise à jour du README et du catalogue pour réserver H-BIBLE-BUILDER aux six workflows permanents ; lien vers H-BIBLE-OPERATIONS ajouté.
