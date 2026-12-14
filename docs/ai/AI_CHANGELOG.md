@@ -18,6 +18,14 @@
 
 <!-- NOUVELLES ENTRÉES CI-DESSOUS -->
 
+### 2026-12-14 08:06 WAT — Claude (claude.ai · Sonnet 5.5) — build
+- **Demande de Hans** : migrer le déploiement Web de Firebase Hosting (quota de bande passante mensuel dépassé, site hbible.app en erreur) vers Cloudflare ; les secrets `CLOUDFLARE_API_TOKEN` et `CLOUDFLARE_ACCOUNT_ID` ont été ajoutés par Hans.
+- **Fait** : dans `deploy_web.yml`, remplacement de l'étape Firebase Hosting par : création de `build/web/_redirects` (`/termes`, `/confidentialite`, `/d/*`, équivalents des rewrites de `firebase.json`) et `build/web/_headers` (Content-Type de `assetlinks.json`), contrôle des limites Cloudflare Pages (25 Mio/fichier, 20 000 fichiers), puis `wrangler pages deploy build/web` vers le projet `hbible` (créé s'il n'existe pas). Mise à jour de `docs/WORKFLOWS.md` (rôle de [02], noms des deux secrets).
+- **Pourquoi** : Firebase Hosting (plan gratuit) coupe le site au-delà de 10 Go/mois ; Cloudflare Pages sert les fichiers statiques sans facturer la bande passante. Les rewrites sont recréés dans le workflow pour ne pas toucher au dépôt H_BIBLE (un push sur `lib/**` déclencherait des builds).
+- **Fichiers** : `.github/workflows/deploy_web.yml`, `docs/WORKFLOWS.md`, `docs/ai/AI_CHANGELOG.md`.
+- **Vérifié** : lecture de `AGENTS.md`, `docs/WORKFLOWS.md`, `deploy_web.yml`, `firebase.json` (H_BIBLE). YAML relu à la main ; aucun run lancé, aucun secret lu ni écrit.
+- **À savoir / suite** : à la fusion, `deploy_web.yml` se déclenche sur `main` (déploiement Web uniquement, ni APK, ni AAB, ni Play Store). Le site sera d'abord sur `hbible.pages.dev` ; le domaine `hbible.app` reste sur Firebase tant que Hans n'a pas rattaché le domaine au projet Pages (DNS). Le jeton Cloudflare doit avoir la permission « Cloudflare Pages : Modifier ». Règles `_redirects` (réécritures 200 vers `/terms`, `/privacy`, `/defi`) à tester sur l'URL pages.dev. Firebase Hosting n'est plus déployé ; Firestore, Messaging et Analytics ne changent pas.
+
 ### 2026-12-13 ⚠ heure non vérifiée GMT — GPT-6 — fix
 - **Demande de Hans** : annuler les commits ajoutant les caches et les nouvelles tentatives au build Android après l'échec du workflow.
 - **Fait** : restauration de la configuration Flutter et de la commande Build AAB antérieures ; retrait des ajouts de cache Gradle/Flutter/npm et de la boucle de nouvelles tentatives. L'entrée initiale est conservée pour l'historique.
