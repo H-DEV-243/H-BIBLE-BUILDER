@@ -59,10 +59,42 @@ jobs:
       - name: Generate SEO Previews
         run: dart scripts/generate_previews.dart
 
-      - name: Deploy to Firebase Hosting
-        uses: FirebaseExtended/action-hosting-deploy@v0
-        with:
-          repoToken: '${{ secrets.GITHUB_TOKEN }}'
-          firebaseServiceAccount: '${{ secrets.FIREBASE_SERVICE_ACCOUNT }}'
-          channelId: live
-          projectId: h-bible
+      # Remplace les rewrites/headers de firebase.json (H_BIBLE) pour Cloudflare Pages.
+      # Pas de règle « /* -> /index.html » : sans 404.html, Pages sert déjà index.html (mode SPA).
+      - name: Préparer routage et en-têtes Cloudflare
+        run: |
+          printf '%s\n' \
+            '/termes /terms 200' \
+            '/confidentialite /privacy 200' \
+            '/d/* /defi 200' \
+            > build/web/_redirects
+          printf '%s\n' \
+            '/.well-known/assetlinks.json' \
+            '  Content-Type: application/json' \
+            > build/web/_headers
+          echo "--- _redirects ---"; cat build/web/_redirects
+          echo "--- _headers ---"; cat build/web/_headers
+
+      # Cloudflare Pages refuse tout fichier de plus de 25 Mio (et plus de 20 000 fichiers).
+      - name: Vérifier les limites Cloudflare Pages
+        run: |
+          BIG=$(find build/web -type f -size +26214400c)
+          COUNT=$(find build/web -type f | wc -l)
+          echo "Nombre de fichiers : $COUNT"
+          if [ -n "$BIG" ]; then
+            echo "::error::Fichiers de plus de 25 Mio (limite Cloudflare Pages) :"
+            echo "$BIG"
+            exit 1
+          fi
+          if [ "$COUNT" -gt 20000 ]; then
+            echo "::error::Plus de 20 000 fichiers (limite Cloudflare Pages)"
+            exit 1
+          fi
+
+      - name: Deploy to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx --yes wrangler@4 pages project create hbible --production-branch main || echo "Projet Pages déjà existant"
+          npx --yes wrangler@4 pages deploy build/web --project-name hbible --branch main --commit-dirty=true

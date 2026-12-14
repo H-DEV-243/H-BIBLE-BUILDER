@@ -8,7 +8,7 @@ Dépôt exclusivement consacré aux builds et publications de H-BIBLE (`com.h.h_
 | `[06] PLAY STORE — Promotion et production` (`release_playstore.yml`) | Gestion des versions : promouvoir interne → production (confirmation `PUBLIER`), passer à 100 %, arrêter le déploiement, lister les versions | Manuel uniquement |
 | `[03] ANDROID — Build APK` (`release_android.yml`) | Build Android (rôle exact à confirmer) | À confirmer |
 | `[05] PLAY STORE — Bibliothèque des versions` (`library_playstore.yml`) | Mise à jour de `PLAY_LIBRARY.md` (liste des versions Google Play) — à confirmer | À confirmer |
-| `[02] WEB — Compilation et déploiement` (`deploy_web.yml`) | Déploiement web — à confirmer | À confirmer |
+| `[02] WEB — Compilation et déploiement` (`deploy_web.yml`) | Compile Flutter Web (3.50.1), régénère les `.bin`, génère les aperçus SEO, crée `_redirects` et `_headers`, vérifie les limites Cloudflare (25 Mio/fichier, 20 000 fichiers) puis déploie sur **Cloudflare Pages** (projet `hbible`). Remplace Firebase Hosting (quota de bande passante dépassé) | Push sur `main` touchant `web/**`, `lib/**`, `pubspec.yaml`, `trigger_build.txt` ou ce workflow ; manuel |
 | `[01] FIREBASE — Synchronisation Firestore` (`auto_sync_firestore.yml`) | Synchronisation Firestore — à confirmer | À confirmer |
 
 ## Scripts
@@ -19,7 +19,7 @@ Dépôt exclusivement consacré aux builds et publications de H-BIBLE (`com.h.h_
 `versionCode` = `10084 + numéro de run`. Le nom de version vient de Firestore (`scripts/get_version.js`, dans le dépôt H_BIBLE).
 
 ## Secrets (noms seulement)
-`GH_PRIVATE_TOKEN`, `ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS`, `FIREBASE_SERVICE_ACCOUNT`, `PLAY_STORE_JSON`.
+`GH_PRIVATE_TOKEN`, `ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS`, `FIREBASE_SERVICE_ACCOUNT`, `PLAY_STORE_JSON`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`.
 
 ## Voir aussi
 Documentation de l'app : dépôt `H_BIBLE`, `docs/RELEASE.md`.
