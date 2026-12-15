@@ -10,10 +10,12 @@ Dépôt exclusivement consacré aux builds et publications de H-BIBLE (`com.h.h_
 | `[05] PLAY STORE — Bibliothèque des versions` (`library_playstore.yml`) | Mise à jour de `PLAY_LIBRARY.md` (liste des versions Google Play) — à confirmer | À confirmer |
 | `[02] WEB — Compilation et déploiement` (`deploy_web.yml`) | Compile Flutter Web (3.50.1), régénère les `.bin`, génère les aperçus SEO, crée `_redirects` et `_headers`, vérifie les limites Cloudflare (25 Mio/fichier, 20 000 fichiers) puis déploie sur **Cloudflare Pages** (projet `hbible`). Remplace Firebase Hosting (quota de bande passante dépassé) | Push sur `main` touchant `web/**`, `lib/**`, `pubspec.yaml`, `trigger_build.txt` ou ce workflow ; manuel |
 | `[01] FIREBASE — Synchronisation Firestore` (`auto_sync_firestore.yml`) | Synchronisation Firestore — à confirmer | À confirmer |
+| `[07] STORE — Captures Google Play` (`store_listing.yml`) | Compose les 8 captures et l'image de présentation (`store/`, police Bricolage Grotesque) puis les envoie sur la fiche Google Play via `fastlane supply` (images seulement, jamais les textes). Voir `store/README.md` | Push sur `main` touchant `store/captures/*.png`, `store/screenshots.json`, `store/build_store_assets.py` ou `store/assets/**` ; manuel (choix d'envoi oui/non) |
 
 ## Scripts
 - `scripts/play_tracks.py` : liste, promotion, pourcentage et arrêt sur les pistes Google Play.
 - `scripts/library_md.py` : génération de `PLAY_LIBRARY.md`.
+- `store/build_store_assets.py` : composition des visuels de la fiche Google Play.
 
 ## Version
 `versionCode` = `10084 + numéro de run`. Le nom de version vient de Firestore (`scripts/get_version.js`, dans le dépôt H_BIBLE).
@@ -27,7 +29,7 @@ Documentation de l'app : dépôt `H_BIBLE`, `docs/RELEASE.md`.
 
 ## Séparation des responsabilités
 
-- **Ce dépôt** : les six workflows permanents [01] à [06] de compilation, déploiement, synchronisation de livraison et gestion Play Store.
+- **Ce dépôt** : les sept workflows permanents [01] à [07] de compilation, déploiement, synchronisation de livraison, gestion Play Store et captures de la fiche.
 - **[H-BIBLE-OPERATIONS](https://github.com/H-DEV-243/H-BIBLE-OPERATIONS)** : maintenance, nettoyage, inventaires, découpage, réparations, vérifications et migrations ponctuelles.
 
 Les workflows de ce dépôt ne doivent pas être utilisés comme emplacement pour des opérations ponctuelles sans rapport avec les builds/publications.

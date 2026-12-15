@@ -1,0 +1,13 @@
+Deposer ici les captures BRUTES du telephone (mode clair, PNG), avec ces noms :
+
+  home.png    accueil
+  rouge.png   paroles de Jesus en rouge
+  search.png  recherche
+  perso.png   personnages
+  peri.png    pericopes
+  notes.png   notes
+  surl.png    favoris et surlignages
+  share.png   partage en image
+
+A chaque ajout ou remplacement d'un fichier .png ici, le workflow [07] recompose les visuels
+et remplace les captures sur Google Play.

@@ -1,0 +1,18 @@
+{
+  "locale": "fr-FR",
+  "nom_app": "H-BIBLE",
+  "scenes": [
+    {"fichier": "home.png",   "titre": "La Bible complète, <em>même sans connexion</em>", "sous_titre": "Louis Segond, Darby, lingala et tshiluba dans votre poche.", "badges": ["Gratuit", "Sans publicité"]},
+    {"fichier": "rouge.png",  "titre": "Les paroles de Jésus <em>en rouge</em>", "sous_titre": "Elles ressortent dans le texte, avec les renvois croisés de chaque verset."},
+    {"fichier": "search.png", "titre": "Trouvez un verset <em>en quelques mots</em>", "sous_titre": "Tapez ce dont vous vous souvenez : les mots trouvés sont surlignés."},
+    {"fichier": "perso.png",  "titre": "<em>3 342 personnages</em> bibliques", "sous_titre": "Une courte description pour chacun, classée de A à Z.", "barre_etat": "uni"},
+    {"fichier": "peri.png",   "titre": "Parcourez la Bible <em>par thèmes</em>", "sous_titre": "1 643 péricopes pour aller droit à l’histoire ou à l’enseignement."},
+    {"fichier": "notes.png",  "titre": "Vos notes, <em>liées aux versets</em>", "sous_titre": "Modifiez, copiez ou partagez, et revenez au verset en un geste."},
+    {"fichier": "surl.png",   "titre": "Favoris et surlignages, <em>réunis</em>", "sous_titre": "Surlignez en couleurs et retrouvez tout par date, mot ou référence."},
+    {"fichier": "share.png",  "titre": "Partagez en <em>belles images</em>", "sous_titre": "Choisissez le fond, l’opacité et les couleurs du texte.", "barre_etat": "uni"}
+  ],
+  "presentation": {
+    "titre": "Méditez en toute <em>tranquillité</em>, et sans pub.",
+    "legende": "VOTRE GUIDE SPIRITUEL MODERNE"
+  }
+}

@@ -1,0 +1,126 @@
+name: "[07] STORE — Captures Google Play"
+
+# Compose les visuels de la fiche Google Play (store/build_store_assets.py) puis remplace les captures
+# téléphone et l'image de présentation sur Google Play. Les textes de la fiche ne sont jamais modifiés.
+# Se lance seul quand une capture (store/captures/*.png), store/screenshots.json, le générateur ou le logo change.
+# Sans captures dans store/captures/, il ne fait rien (simple avertissement).
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'store/captures/*.png'
+      - 'store/screenshots.json'
+      - 'store/build_store_assets.py'
+      - 'store/assets/**'
+  workflow_dispatch:
+    inputs:
+      envoyer_vers_play:
+        description: "oui = remplacer les captures sur Google Play ; non = générer seulement les images (artefact)"
+        type: choice
+        options:
+          - 'non'
+          - 'oui'
+        default: 'non'
+
+concurrency:
+  group: store-listing
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  captures:
+    name: Composer et envoyer les captures
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Vérifier la présence des captures
+        id: verif
+        run: |
+          N=$(ls store/captures/*.png 2>/dev/null | wc -l)
+          echo "Captures trouvées : $N"
+          if [ "$N" -ge 2 ]; then
+            echo "pretes=oui" >> "$GITHUB_OUTPUT"
+          else
+            echo "pretes=non" >> "$GITHUB_OUTPUT"
+            echo "::warning::Aucune capture dans store/captures/ : rien à faire. Déposer les PNG (voir store/captures/LISEZMOI.txt)."
+          fi
+
+      - name: Setup Node
+        if: steps.verif.outputs.pretes == 'oui'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Python
+        if: steps.verif.outputs.pretes == 'oui'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Installer la police et le navigateur
+        if: steps.verif.outputs.pretes == 'oui'
+        run: |
+          npm install --prefix store --no-audit --no-fund @fontsource-variable/bricolage-grotesque@5.3.2
+          pip install --quiet playwright pillow numpy
+          python -m playwright install --with-deps chromium
+
+      - name: Composer les visuels
+        if: steps.verif.outputs.pretes == 'oui'
+        run: python store/build_store_assets.py
+
+      - name: Sauvegarder les visuels (artefact)
+        if: steps.verif.outputs.pretes == 'oui'
+        uses: actions/upload-artifact@v4
+        with:
+          name: captures-play-store-${{ github.run_number }}
+          path: fastlane/metadata/android/
+          retention-days: 30
+
+      - name: Décider de l'envoi vers Google Play
+        id: decision
+        env:
+          EVENEMENT: ${{ github.event_name }}
+          CHOIX: ${{ github.event.inputs.envoyer_vers_play }}
+        run: |
+          if [ "$EVENEMENT" = "push" ] || [ "$CHOIX" = "oui" ]; then
+            echo "envoyer=oui" >> "$GITHUB_OUTPUT"
+          else
+            echo "envoyer=non" >> "$GITHUB_OUTPUT"
+            echo "Lancement manuel avec envoi = non : images générées seulement."
+          fi
+
+      - name: Setup Ruby (pour Fastlane) 💎
+        if: steps.verif.outputs.pretes == 'oui' && steps.decision.outputs.envoyer == 'oui'
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+
+      - name: Installer Fastlane ⚙️
+        if: steps.verif.outputs.pretes == 'oui' && steps.decision.outputs.envoyer == 'oui'
+        run: gem install fastlane
+
+      # Images et captures seulement : textes, changelogs, APK/AAB ignorés. sync_image_upload retire de la fiche
+      # les captures absentes du dossier local, ce qui remplace celles qui sont actuellement sur Google Play.
+      - name: Remplacer les captures sur Google Play 🖼️
+        if: steps.verif.outputs.pretes == 'oui' && steps.decision.outputs.envoyer == 'oui'
+        env:
+          SUPPLY_JSON_KEY_DATA: ${{ secrets.PLAY_STORE_JSON }}
+        run: |
+          fastlane run supply \
+            package_name:"com.h.h_bible" \
+            metadata_path:"fastlane/metadata/android" \
+            skip_upload_apk:true \
+            skip_upload_aab:true \
+            skip_upload_metadata:true \
+            skip_upload_changelogs:true \
+            skip_upload_images:false \
+            skip_upload_screenshots:false \
+            sync_image_upload:true
