@@ -18,6 +18,14 @@
 
 <!-- NOUVELLES ENTRÉES CI-DESSOUS -->
 
+### 2026-12-20 20:37 WAT — GitHub Copilot — fix
+- **Demande de Hans** : corriger le workflow Android AAB après son échec sur une limitation de débit Maven Central (HTTP 429).
+- **Fait** : activation du cache Gradle avec `gradle/actions/setup-gradle@v4` ; ajout de quatre tentatives du build AAB avec attentes progressives de 30, 60 puis 120 secondes, uniquement si les logs indiquent HTTP 429.
+- **Pourquoi** : réduire les téléchargements répétés et absorber les limitations temporaires de Maven Central sans répéter les erreurs de compilation ordinaires.
+- **Fichiers** : `.github/workflows/release_android_aab.yml`, `docs/ai/AI_CHANGELOG.md`.
+- **Vérifié** : `git diff --check` réussi ; aucun build Android ou lancement GitHub Actions effectué.
+- **À savoir / suite** : le workflow ne publie que sur la piste interne ; une modification de ce fichier sur `main` déclenche le build AAB.
+
 ### 2026-12-15 07:41 WAT — Claude (claude.ai · Sonnet 5.5) — build
 - **Demande de Hans** : créer les visuels de la fiche Google Play (captures avec textes et mock-ups, dans le thème clair) et un workflow qui remplace les captures actuelles sur Google Play et se met à jour automatiquement quand une capture change.
 - **Fait** : ajout du dossier `store/` (générateur Python + Chromium `build_store_assets.py`, textes et ordre dans `screenshots.json`, logo recadré, README) et du workflow `[07] STORE — Captures Google Play` (`store_listing.yml`). Il compose 8 captures 1080×1920 et l'image de présentation 1024×500 (police Bricolage Grotesque via npm 5.3.2), les sauvegarde en artefact, puis lance `fastlane run supply` limité aux images et captures avec `sync_image_upload` (remplace celles de la fiche). Déclenché par un push sur `store/captures/*.png`, `store/screenshots.json`, le générateur ou `store/assets/**` ; manuel avec choix d'envoi oui/non (non par défaut). Mise à jour de `docs/WORKFLOWS.md`.
