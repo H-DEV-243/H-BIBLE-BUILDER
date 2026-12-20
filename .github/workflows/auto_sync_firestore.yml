@@ -25,6 +25,14 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Cache npm packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-firebase-admin-v1
+          restore-keys: |
+            ${{ runner.os }}-npm-firebase-admin-
+
       - name: Install Firebase Admin
         run: npm install firebase-admin
 

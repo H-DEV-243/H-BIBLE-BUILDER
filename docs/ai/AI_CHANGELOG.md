@@ -18,6 +18,14 @@
 
 <!-- NOUVELLES ENTRÉES CI-DESSOUS -->
 
+### 2026-12-20 20:43 WAT — GitHub Copilot — build
+- **Demande de Hans** : optimiser les téléchargements en cache dans les workflows du dépôt.
+- **Fait** : ajout de caches Pub (clés liées à `pubspec.lock` et Flutter 3.50.1), npm, pip et Gradle selon les outils utilisés ; retrait des installations `pip install sqlite3`, inutile car `sqlite3` fait partie de Python. Documentation des caches mise à jour.
+- **Pourquoi** : réutiliser les dépendances téléchargées entre les exécutions, limiter les appels réseau et éviter de télécharger un paquet Python qui n'est pas nécessaire.
+- **Fichiers** : `.github/workflows/auto_sync_firestore.yml`, `.github/workflows/deploy_web.yml`, `.github/workflows/library_playstore.yml`, `.github/workflows/release_android.yml`, `.github/workflows/release_android_aab.yml`, `.github/workflows/release_playstore.yml`, `.github/workflows/store_listing.yml`, `docs/WORKFLOWS.md`, `docs/ai/AI_CHANGELOG.md`.
+- **Vérifié** : tous les workflows parsés par Ruby YAML ; les blocs shell de toutes les étapes `run` validés par `bash -n` ; `git diff --check` réussi. Aucun workflow lancé.
+- **À savoir / suite** : les caches ne contiennent ni secrets ni livrables. Le SDK Flutter, Chromium/dépendances système et l'installation Fastlane des captures restent téléchargés/installés à chaque run (absence de clés stables, et cache Flutter ayant déjà cassé la commande). La fusion déclenchera les workflows Android et Web qui surveillent leurs propres fichiers ; cela peut lancer un build interne, un APK et un déploiement Web Cloudflare. Les publications Google Play restent manuelles et la confirmation `PUBLIER` est inchangée.
+
 ### 2026-12-20 20:37 WAT — GitHub Copilot — fix
 - **Demande de Hans** : corriger le workflow Android AAB après son échec sur une limitation de débit Maven Central (HTTP 429).
 - **Fait** : activation du cache Gradle avec `gradle/actions/setup-gradle@v4` ; ajout de quatre tentatives du build AAB avec attentes progressives de 30, 60 puis 120 secondes, uniquement si les logs indiquent HTTP 429.

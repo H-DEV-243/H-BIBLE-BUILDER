@@ -65,6 +65,24 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Cache npm packages
+        if: steps.verif.outputs.pretes == 'oui'
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-store-font-5.3.2-v1
+          restore-keys: |
+            ${{ runner.os }}-npm-store-font-
+
+      - name: Cache Python packages
+        if: steps.verif.outputs.pretes == 'oui'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-py312-store-assets-v1
+          restore-keys: |
+            ${{ runner.os }}-pip-py312-store-assets-
+
       - name: Installer la police et le navigateur
         if: steps.verif.outputs.pretes == 'oui'
         run: |

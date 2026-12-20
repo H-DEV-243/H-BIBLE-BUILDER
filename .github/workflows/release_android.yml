@@ -36,11 +36,25 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Cache Gradle
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
           flutter-version: '3.50.1'
+
+      - name: Cache Flutter packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache/hosted
+            ~/.pub-cache/hosted-hashes
+            ~/.pub-cache/git
+          key: ${{ runner.os }}-pub-flutter-3.50.1-${{ hashFiles('pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pub-flutter-3.50.1-
 
       - name: Decode Keystore
         run: |
@@ -56,6 +70,14 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Cache npm packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-firebase-admin-v1
+          restore-keys: |
+            ${{ runner.os }}-npm-firebase-admin-
+
       - name: Get Version from Firestore
         id: get_version
         run: |
@@ -63,9 +85,6 @@ jobs:
           node scripts/get_version.js
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-
-      - name: Install Python dependencies
-        run: pip install --quiet sqlite3 2>/dev/null || true
 
       - name: Generate Binary Databases
         run: python scripts/compress_to_bin.py

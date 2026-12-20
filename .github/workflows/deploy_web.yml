@@ -33,6 +33,17 @@ jobs:
           channel: 'stable'
           flutter-version: '3.50.1'
 
+      - name: Cache Flutter packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache/hosted
+            ~/.pub-cache/hosted-hashes
+            ~/.pub-cache/git
+          key: ${{ runner.os }}-pub-flutter-3.50.1-${{ hashFiles('pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pub-flutter-3.50.1-
+
       - name: Install dependencies
         run: flutter pub get
 
@@ -45,9 +56,6 @@ jobs:
             VERSION="H-B.1.$(date +'%H.%M.%S.%-d.%-m.%Y')"
           fi
           echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
-
-      - name: Install Python dependencies
-        run: pip install --quiet sqlite3 2>/dev/null || true
 
       - name: Generate Binary Databases
         run: python scripts/compress_to_bin.py
@@ -90,6 +98,14 @@ jobs:
             echo "::error::Plus de 20 000 fichiers (limite Cloudflare Pages)"
             exit 1
           fi
+
+      - name: Cache npm packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-wrangler-v4
+          restore-keys: |
+            ${{ runner.os }}-npm-wrangler-
 
       - name: Deploy to Cloudflare Pages
         env:

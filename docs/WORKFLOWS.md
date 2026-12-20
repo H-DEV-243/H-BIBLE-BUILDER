@@ -17,6 +17,14 @@ Dépôt exclusivement consacré aux builds et publications de H-BIBLE (`com.h.h_
 - `scripts/library_md.py` : génération de `PLAY_LIBRARY.md`.
 - `store/build_store_assets.py` : composition des visuels de la fiche Google Play.
 
+## Caches de dépendances
+- Gradle utilise `gradle/actions/setup-gradle@v4` pour les builds Android.
+- Les paquets Flutter sont mis en cache dans Pub, avec une clé dérivée de `pubspec.lock` et de Flutter 3.50.1.
+- npm conserve les téléchargements Firebase Admin, Wrangler et de la police des captures.
+- pip conserve les téléchargements des outils Google Play et des dépendances Python des visuels.
+- Les caches ne contiennent ni secrets, ni clés de signature, ni livrables générés. Les installations restent exécutées à chaque workflow ; le cache accélère leur résolution sans remplacer la validation des dépendances.
+- Le SDK Flutter, Chromium et ses dépendances système, ainsi que l'installation Ruby de Fastlane dans le workflow des captures, ne sont pas mis en cache : ils ne disposent pas ici de clés de verrouillage fiables, et la configuration de cache Flutter précédente avait rendu la commande `flutter` indisponible.
+
 ## Version
 `versionCode` = `10084 + numéro de run`. Le nom de version vient de Firestore (`scripts/get_version.js`, dans le dépôt H_BIBLE).
 
