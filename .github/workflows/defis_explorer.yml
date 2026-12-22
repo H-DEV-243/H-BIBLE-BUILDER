@@ -1,0 +1,453 @@
+name: "Défis : page Tous les défis"
+
+# Branche maj-test uniquement. Patche main de H_BIBLE, compare flutter analyze,
+# vérifie le worker, puis pousse seulement si tout est vert. Aucune publication ni déploiement.
+
+on:
+  push:
+    branches: [maj-test]
+    paths:
+      - '.github/workflows/defis_explorer.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  defis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+          path: repo
+          fetch-depth: 0
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.1'
+
+      - name: Patcher, analyser, pousser
+        working-directory: repo
+        run: |
+          set +e
+          mkdir -p /tmp/res
+
+          cat > /tmp/explore.dart <<'DARTEOF'
+          part of '../defi_screens.dart';
+
+          // ═══════════════════════════════════════════════════════════════════════════
+          // TOUS LES DÉFIS : recherche, filtres, tri et défi au hasard.
+          // ═══════════════════════════════════════════════════════════════════════════
+
+          enum _ExploreFilter { all, todo, won, lost, mine }
+
+          enum _ExploreSort { recent, popular, hard }
+
+          String _fold(String s) {
+            const from = 'àâäáãçéèêëíìîïñóòôöõúùûüýÿ';
+            const to = 'aaaaaceeeeiiiinooooouuuuyy';
+            final out = StringBuffer();
+            for (final c in s.toLowerCase().split('')) {
+              final i = from.indexOf(c);
+              out.write(i < 0 ? c : to[i]);
+            }
+            return out.toString();
+          }
+
+          class ExploreChallengesScreen extends StatefulWidget {
+            const ExploreChallengesScreen({super.key});
+
+            @override
+            State<ExploreChallengesScreen> createState() => _ExploreChallengesScreenState();
+          }
+
+          class _ExploreChallengesScreenState extends State<ExploreChallengesScreen> {
+            final List<Challenge> _items = [];
+            Map<String, AnsweredRecord> _answered = {};
+            Set<String> _mine = {};
+            bool _loading = true;
+            String? _error;
+            String _query = '';
+            _ExploreFilter _filter = _ExploreFilter.all;
+            _ExploreSort _sort = _ExploreSort.recent;
+
+            @override
+            void initState() {
+              super.initState();
+              _load();
+            }
+
+            Future<void> _loadLocal() async {
+              final answered = await DefiStore.answered();
+              final created = await DefiStore.created();
+              if (!mounted) return;
+              setState(() {
+                _answered = {for (final a in answered) a.id: a};
+                _mine = {for (final c in created) c.id};
+              });
+            }
+
+            /// Charge les pages une à une ; la liste s'affiche dès la première.
+            Future<void> _load() async {
+              setState(() {
+                _loading = true;
+                _error = null;
+                _items.clear();
+              });
+              await _loadLocal();
+              try {
+                String? before;
+                do {
+                  final page = await DefiApi.listChallenges(before: before);
+                  if (!mounted) return;
+                  setState(() => _items.addAll(page.items));
+                  before = page.next;
+                } while (before != null && _items.length < 1000);
+              } on DefiException catch (e) {
+                if (mounted) _error = e.message;
+              }
+              if (mounted) setState(() => _loading = false);
+            }
+
+            List<Challenge> get _visible {
+              final words = _fold(_query).split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+              final list = _items.where((c) {
+                final a = _answered[c.id];
+                final keep = switch (_filter) {
+                  _ExploreFilter.all => true,
+                  _ExploreFilter.todo => a == null && !_mine.contains(c.id),
+                  _ExploreFilter.won => a != null && a.correct,
+                  _ExploreFilter.lost => a != null && !a.correct,
+                  _ExploreFilter.mine => _mine.contains(c.id),
+                };
+                if (!keep) return false;
+                if (words.isEmpty) return true;
+                final hay = _fold(
+                  '${c.question} ${c.creatorName} ${c.id} ${c.assertions.join(' ')} ${a?.refLabel ?? ''}',
+                );
+                return words.every(hay.contains);
+              }).toList();
+              double rate(Challenge c) => c.plays == 0 ? 2 : c.wins / c.plays;
+              if (_sort == _ExploreSort.popular) {
+                list.sort((a, b) => b.plays.compareTo(a.plays));
+              } else if (_sort == _ExploreSort.hard) {
+                list.sort((a, b) => rate(a).compareTo(rate(b)));
+              }
+              return list;
+            }
+
+            Future<void> _open(String id) async {
+              await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChallengeScreen(id: id)));
+              _loadLocal();
+            }
+
+            void _random() {
+              final todo = _items.where((c) => !_answered.containsKey(c.id) && !_mine.contains(c.id)).toList()
+                ..shuffle();
+              if (todo.isEmpty) {
+                GlassSnackBar.show(context, 'Aucun nouveau défi à relever.');
+                return;
+              }
+              _open(todo.first.id);
+            }
+
+            Widget _chip(String label, bool active, VoidCallback onTap) {
+              final fg = defiFg(context);
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: GestureDetector(
+                  onTap: onTap,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(20),
+                      color: fg.withValues(alpha: active ? 0.18 : 0.05),
+                      border: Border.all(color: fg.withValues(alpha: active ? 0.45 : 0.1)),
+                    ),
+                    child: Text(
+                      label,
+                      style: TextStyle(color: fg, fontSize: 13, fontWeight: active ? FontWeight.w700 : FontWeight.w500),
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            Widget _card(Challenge c) {
+              final a = _answered[c.id];
+              final status = _mine.contains(c.id)
+                  ? 'Posé par toi'
+                  : a == null
+                      ? 'À relever'
+                      : a.correct
+                          ? 'Réussi • ${a.refLabel}'
+                          : 'Raté • ${a.refLabel}';
+              final stats = c.plays == 0
+                  ? 'Personne n\'a encore répondu'
+                  : '${c.plays} réponse(s) • ${(c.wins * 100 / c.plays).round()} % de réussite';
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _open(c.id),
+                  child: DefiCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(c.question, style: TextStyle(color: defiFg(context), fontSize: 16, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 8),
+                        Text('Par ${c.creatorName} • $status', style: TextStyle(color: defiSub(context), fontSize: 13)),
+                        const SizedBox(height: 3),
+                        Text(stats, style: TextStyle(color: defiSub(context), fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              final list = _visible;
+              const filters = {
+                _ExploreFilter.all: 'Tous',
+                _ExploreFilter.todo: 'À relever',
+                _ExploreFilter.won: 'Réussis',
+                _ExploreFilter.lost: 'Ratés',
+                _ExploreFilter.mine: 'Les miens',
+              };
+              const sorts = {
+                _ExploreSort.recent: 'Récents',
+                _ExploreSort.popular: 'Populaires',
+                _ExploreSort.hard: 'Difficiles',
+              };
+              return DefiPage(
+                title: 'TOUS LES DÉFIS',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                      child: TextField(
+                        onChanged: (v) => setState(() => _query = v),
+                        style: TextStyle(color: defiFg(context)),
+                        decoration: InputDecoration(
+                          hintText: 'Question, auteur, réponse ou code…',
+                          hintStyle: TextStyle(color: defiSub(context)),
+                          filled: true,
+                          fillColor: defiFg(context).withValues(alpha: 0.06),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+                        ),
+                      ),
+                    ),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Row(children: [
+                        for (final f in filters.entries) _chip(f.value, _filter == f.key, () => setState(() => _filter = f.key)),
+                      ]),
+                    ),
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Row(children: [
+                        for (final s in sorts.entries) _chip(s.value, _sort == s.key, () => setState(() => _sort = s.key)),
+                        _chip('🎲 Au hasard', false, _random),
+                      ]),
+                    ),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: list.isEmpty
+                          ? Center(
+                              child: _loading
+                                  ? CircularProgressIndicator(color: defiFg(context))
+                                  : Padding(
+                                      padding: const EdgeInsets.all(28),
+                                      child: _error != null
+                                          ? DefiButton(label: 'Réessayer', icon: Icons.refresh_rounded, onPressed: _load)
+                                          : Text('Aucun défi trouvé.', style: TextStyle(color: defiSub(context))),
+                                    ),
+                            )
+                          : ListView.builder(
+                              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                              padding: const EdgeInsets.fromLTRB(20, 0, 20, 30),
+                              itemCount: list.length,
+                              itemBuilder: (_, i) => _card(list[i]),
+                            ),
+                    ),
+                  ],
+                ),
+              );
+            }
+          }
+          DARTEOF
+
+          cat > /tmp/patch.py <<'PYEOF'
+          import os, sys
+
+          def lire(p):
+              return open(p, encoding='utf-8', newline='').read()
+
+          def ecrire(p, s):
+              open(p, 'w', encoding='utf-8', newline='').write(s)
+
+          def avant(p, repere, ajout):
+              s = lire(p)
+              nl = '\r\n' if '\r\n' in s else '\n'
+              repere = repere.replace('\n', nl)
+              if s.count(repere) != 1:
+                  print('ECHEC %s : %r x%d' % (p, repere, s.count(repere)))
+                  sys.exit(1)
+              ecrire(p, s.replace(repere, ajout.replace('\n', nl) + repere, 1))
+              print('ok : ' + p)
+
+          def apres(p, repere, ajout):
+              s = lire(p)
+              nl = '\r\n' if '\r\n' in s else '\n'
+              repere = repere.replace('\n', nl)
+              if s.count(repere) != 1:
+                  print('ECHEC %s : %r x%d' % (p, repere, s.count(repere)))
+                  sys.exit(1)
+              ecrire(p, s.replace(repere, repere + ajout.replace('\n', nl), 1))
+              print('ok : ' + p)
+
+          w = 'worker/src/index.js'
+          s = lire(w)
+          old = 'const DEFI_PATHS = ["/createChallenge", "/getChallenge", "/answerChallenge"];'
+          assert s.count(old) == 1
+          ecrire(w, s.replace(old, 'const DEFI_PATHS = ["/createChallenge", "/getChallenge", "/answerChallenge", "/listChallenges"];'))
+
+          avant(w, 'async function defiAnswer(token, request, data) {', '''// Liste publique des défis (jamais les solutions), du plus récent au plus ancien.
+          async function defiList(token, request, data) {
+            await defiLimit(token, request, "list", 120);
+            const query = {
+              from: [{ collectionId: "challenges" }],
+              orderBy: [{ field: { fieldPath: "createdAt" }, direction: "DESCENDING" }],
+              limit: 100,
+            };
+            const before = typeof data.before === "string" ? Date.parse(data.before) : NaN;
+            if (!Number.isNaN(before)) {
+              query.startAt = { values: [{ timestampValue: data.before }], before: false };
+            }
+            const res = await fetch(`${FS_BASE}:runQuery`, {
+              method: "POST",
+              headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+              body: JSON.stringify({ structuredQuery: query }),
+            });
+            if (!res.ok) throw new DefiError("Base de données indisponible.", 502);
+            const docs = (await res.json()).filter((r) => r.document);
+            const items = docs.map((r) => {
+              const d = fromFsFields(r.document.fields);
+              return {
+                id: r.document.name.split("/").pop(),
+                creatorName: d.creatorName,
+                question: d.question,
+                assertions: d.assertions || [],
+                plays: d.plays || 0,
+                wins: d.wins || 0,
+              };
+            });
+            const last = docs[docs.length - 1];
+            const next = docs.length === 100 ? last.document.fields.createdAt.timestampValue : null;
+            return { items, next };
+          }
+
+          ''')
+
+          avant(w, '      } else {\n        result = await defiAnswer(token, request, data);', '      } else if (url.pathname === "/listChallenges") {\n        result = await defiList(token, request, data);\n')
+
+          c = 'lib/defi/defi_core.dart'
+          avant(c, '  static Future<AnswerResult> answer(String id, List<int> selected) async {', '''  /// Une page de défis publics (100 au plus) et le repère de la page suivante.
+            static Future<({List<Challenge> items, String? next})> listChallenges({String? before}) async {
+              final r = await _call('listChallenges', {'before': ?before});
+              return (
+                items: [
+                  for (final m in r['items'] as List) Challenge.fromJson(Map<String, dynamic>.from(m as Map)),
+                ],
+                next: r['next'] as String?,
+              );
+            }
+
+          ''')
+
+          apres('lib/defi/defi_screens.dart', "part 'defi_screens/defi_answers.dart';", "\npart 'defi_screens/defi_explore.dart';")
+
+          h = 'lib/defi/defi_screens/defi_home.dart'
+          avant(h, "            DefiButton(\n              label: 'Poser une question',", "            DefiButton(\n              label: 'Explorer tous les défis',\n              icon: Icons.search_rounded,\n              onPressed: () => _go(const ExploreChallengesScreen()),\n            ),\n            const SizedBox(height: 10),\n")
+          s = lire(h)
+          old = 'cache la référence, et laisse-les la retrouver.'
+          assert s.count(old) == 1
+          s = s.replace(old, 'cache la référence, et laisse-les la retrouver. Ton nom et ta question sont visibles par tous.')
+          old = "_stat(context, '$_correct', 'RÉUSSIES'),"
+          assert s.count(old) == 1
+          s = s.replace(old, old + "\n                  _stat(context, _answered == 0 ? '–' : '${(_correct * 100 / _answered).round()} %', 'SCORE'),")
+          ecrire(h, s)
+
+          date = os.environ['DATE_KIN']
+          apres('docs/ai/AI_CHANGELOG.md', '<!-- NOUVELLES ENTRÉES CI-DESSOUS -->', (
+              '\n\n### ' + date + ' WAT — Claude (claude.ai · Sonnet 5.6, via workflow defis_explorer) — feat(defis)\n'
+              '- **Demande de Hans** : page des défis plus intelligente, avec recherche, et tous les défis déjà posés (anciens compris) visibles par tous.\n'
+              '- **Fait** : route `/listChallenges` dans le worker (sans les solutions) ; écran « Tous les défis » (recherche, filtres, tri, au hasard) ; score sur l\'accueil des défis et mention que nom et question sont publics.\n'
+              '- **Pourquoi** : demande de Hans.\n'
+              '- **Fichiers** : `worker/src/index.js`, `lib/defi/defi_core.dart`, `lib/defi/defi_screens.dart`, `lib/defi/defi_screens/defi_home.dart`, `defi_explore.dart`, docs IA.\n'
+              '- **Vérifié** : `node --check` sur le worker ; `flutter analyze` sans nouvelle erreur ni avertissement. Pas d\'essai sur téléphone ni du serveur.\n'
+              '- **Suite** : déployer le worker, puis publier une version.'))
+          apres('docs/ai/CURRENT_STATE.md', '## Décisions', '\n- Défis : tous sont publics, anciens compris (choix de Hans, ' + date[:10] + ') ; les solutions restent secrètes. Route `/listChallenges` **à déployer** sur le worker.')
+          apres('docs/ai/PROJECT_MAP.md', '| `defi_answers.dart` | Liste des réponses | 130 |', '\n| `defi_explore.dart` | Tous les défis : recherche, filtres, tri | 300 |')
+          PYEOF
+
+          cat > /tmp/compare.py <<'PYEOF'
+          import re, collections
+          def load(p):
+              c = collections.Counter()
+              for l in open(p, encoding='utf-8', errors='replace'):
+                  m = re.match(r'^\s*(error|warning|info) • (.*) • (\S+?):\d+:\d+ • (\S+)\s*$', l)
+                  if m:
+                      c[m.groups()] += 1
+              return c
+          b, a = load('/tmp/res/before.log'), load('/tmp/res/after.log')
+          new = a - b
+          bad = [k for k in new if k[0] in ('error', 'warning')]
+          out = ['avant=%d apres=%d nouveaux=%d graves=%d' % (sum(b.values()), sum(a.values()), sum(new.values()), len(bad))]
+          out += [' | '.join(k) for k in list(new)[:40]]
+          open('/tmp/res/compare.txt', 'w').write('\n'.join(out) + '\n')
+          raise SystemExit(1 if bad or not a and b else 0)
+          PYEOF
+
+          flutter pub get > /tmp/res/pubget.log 2>&1
+          python3 scripts/compress_to_bin.py > /tmp/res/compress.log 2>&1
+          flutter analyze --no-fatal-warnings --no-fatal-infos > /tmp/res/before.log 2>&1
+          git checkout -q -- .
+
+          export DATE_KIN="$(TZ=Africa/Kinshasa date '+%Y-%m-%d %H:%M')"
+          cp /tmp/explore.dart lib/defi/defi_screens/defi_explore.dart
+          python3 /tmp/patch.py > /tmp/res/patch.txt 2>&1; P=$?
+          node --check --input-type=module < worker/src/index.js > /tmp/res/node.txt 2>&1; N=$?
+          flutter pub get >> /tmp/res/pubget.log 2>&1
+          python3 scripts/compress_to_bin.py >> /tmp/res/compress.log 2>&1
+          flutter analyze --no-fatal-warnings --no-fatal-infos > /tmp/res/after.log 2>&1
+          python3 /tmp/compare.py; C=$?
+
+          echo "patch=$P node=$N analyse=$C" > /tmp/res/status.txt
+          if [ $P -eq 0 ] && [ $N -eq 0 ] && [ $C -eq 0 ]; then
+            git config user.name "h-ci"
+            git config user.email "ci@hmbtech.dev"
+            git add worker/src/index.js lib/defi docs/ai
+            git commit -m "feat(defis): page Tous les défis avec recherche, filtres et tri"
+            git push origin HEAD:main && echo "push_main=ok" >> /tmp/res/status.txt || echo "push_main=ECHEC" >> /tmp/res/status.txt
+          else
+            echo "push_main=NON" >> /tmp/res/status.txt
+          fi
+          cat /tmp/res/*.txt
+
+          git checkout -f -B maj-results
+          rm -rf ci-results && mkdir ci-results
+          cp /tmp/res/*.txt ci-results/
+          git add -f ci-results
+          git commit -m "ci: résultats défis"
+          git push -f origin maj-results
