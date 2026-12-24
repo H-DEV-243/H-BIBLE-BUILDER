@@ -1,0 +1,42 @@
+name: "[08] NETTOYAGE - Supprimer les releases publiques"
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Tape SUPPRIMER pour confirmer (irréversible)"
+        required: true
+        type: string
+      garder_derniere:
+        description: "Garder la dernière release"
+        type: boolean
+        default: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Supprimer les releases et leurs tags
+        env:
+          GH_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
+          REPO: H-DEV-243/H-BIBLE-APP
+          CONFIRMATION: ${{ inputs.confirmation }}
+          GARDER: ${{ inputs.garder_derniere }}
+        run: |
+          set -euo pipefail
+          if [ "$CONFIRMATION" != "SUPPRIMER" ]; then
+            echo "::error::Confirmation incorrecte, rien n'a été supprimé."
+            exit 1
+          fi
+          LATEST=""
+          if [ "$GARDER" = "true" ]; then
+            LATEST=$(gh api "repos/$REPO/releases/latest" -q .tag_name)
+            echo "Release conservée : $LATEST"
+          fi
+          TAGS=$(gh release list -R "$REPO" -L 1000 --json tagName -q '.[].tagName')
+          for tag in $TAGS; do
+            if [ "$tag" = "$LATEST" ]; then continue; fi
+            echo "Suppression : $tag"
+            gh release delete "$tag" -R "$REPO" --yes --cleanup-tag
+          done

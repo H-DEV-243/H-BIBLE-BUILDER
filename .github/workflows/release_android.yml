@@ -1,127 +1,87 @@
-name: "[03] ANDROID — Build APK"
+name: "[03] ANDROID - Publier l'APK signé par Google Play"
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - 'android/**'
-      - 'lib/**'
-      - 'pubspec.yaml'
-      - 'trigger_build.txt'
-      - '.github/workflows/deploy_web.yml'
-      - '.github/workflows/release_android.yml'
   workflow_dispatch:
 
+concurrency:
+  group: publish-apk
+  cancel-in-progress: false
+
 jobs:
-  build:
-    name: Android Build
+  publish:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-
+    permissions: {}
     steps:
-      # 🔄 ÉTAPE D'ASPIRATION DU CODE PRIVÉ (AJOUTÉE)
-      - name: Checkout Private Code
-        uses: actions/checkout@v4
-        with:
-          repository: 'H-DEV-243/H_BIBLE'
-          token: ${{ secrets.GH_PRIVATE_TOKEN }}
-          ref: 'main'
+      - name: Installer les dépendances
+        run: pip install google-auth requests
 
-      # Java 21 : exigé par le lint d'AGP 9 (Java 17 fait planter la compilation)
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-
-      - name: Cache Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: 'stable'
-          flutter-version: '3.50.1'
-
-      - name: Cache Flutter packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.pub-cache/hosted
-            ~/.pub-cache/hosted-hashes
-            ~/.pub-cache/git
-          key: ${{ runner.os }}-pub-flutter-3.50.1-${{ hashFiles('pubspec.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-pub-flutter-3.50.1-
-
-      - name: Decode Keystore
-        run: |
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android/app/upload-keystore.jks
-
-      - name: Create key.properties
-        run: |
-          echo "storePassword=${{ secrets.ANDROID_STORE_PASSWORD }}" > android/key.properties
-          echo "keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}" >> android/key.properties
-          echo "keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}" >> android/key.properties
-          echo "storeFile=upload-keystore.jks" >> android/key.properties
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Cache npm packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-firebase-admin-v1
-          restore-keys: |
-            ${{ runner.os }}-npm-firebase-admin-
-
-      - name: Get Version from Firestore
-        id: get_version
-        run: |
-          npm install firebase-admin
-          node scripts/get_version.js
+      - name: Télécharger l'APK universel de la version en production
         env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-
-      - name: Generate Binary Databases
-        run: python scripts/compress_to_bin.py
-
-      - name: Calculate Version Code
-        id: calc_version_code
-        run: echo "VERSION_CODE=$((20000 + ${{ github.run_number }}))" >> $GITHUB_OUTPUT
-
-      - name: Build APK (Split Per ABI)
+          PLAY_STORE_JSON: ${{ secrets.PLAY_STORE_JSON }}
         run: |
-          flutter build apk --release --split-per-abi --obfuscate --split-debug-info=build/native-debug-symbols --build-name=${{ steps.get_version.outputs.VERSION }} --build-number=${{ steps.calc_version_code.outputs.VERSION_CODE }}
+          cat > fetch_apk.py <<'PY'
+          import json, os
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import AuthorizedSession
 
-      - name: Create GitHub Release (PRIVATE)
-        uses: ncipollo/release-action@v1
-        with:
-          artifacts: "build/app/outputs/flutter-apk/*.apk"
-          tag: v${{ steps.get_version.outputs.VERSION }}
-          name: Android Release ${{ steps.get_version.outputs.VERSION }}
-          allowUpdates: true
-          replacesArtifacts: true
-          body: |
-            ## Build Android Automatique (Source: Firestore)
-            - Version : ${{ steps.get_version.outputs.VERSION }}
-            - Architectures : arm64-v8a, armeabi-v7a, x86_64
-          token: ${{ secrets.GITHUB_TOKEN }}
+          PKG = "com.h.h_bible"
+          BASE = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/{PKG}"
 
-      - name: Create GitHub Release (PUBLIC MIRROR)
-        uses: ncipollo/release-action@v1
-        with:
-          owner: H-DEV-243
-          repo: H-BIBLE-APP
-          artifacts: "build/app/outputs/flutter-apk/*.apk"
-          tag: v${{ steps.get_version.outputs.VERSION }}
-          name: H-Bible Release ${{ steps.get_version.outputs.VERSION }}
-          allowUpdates: true
-          replacesArtifacts: true
-          body: |
-            ## H-Bible Ultimate - Nouvelle Version Android 🚀
-            - Version : ${{ steps.get_version.outputs.VERSION }}
-          token: ${{ secrets.PUBLIC_REPO_TOKEN }}
+          creds = service_account.Credentials.from_service_account_info(
+              json.loads(os.environ["PLAY_STORE_JSON"]),
+              scopes=["https://www.googleapis.com/auth/androidpublisher"],
+          )
+          s = AuthorizedSession(creds)
+
+          def check(r):
+              if not r.ok:
+                  raise SystemExit(f"Erreur API {r.status_code} : {r.text}")
+              return r
+
+          edit = check(s.post(f"{BASE}/edits", json={})).json()["id"]
+          try:
+              track = check(s.get(f"{BASE}/edits/{edit}/tracks/production")).json()
+          finally:
+              s.delete(f"{BASE}/edits/{edit}")
+
+          codes = [int(c)
+                   for rel in track.get("releases", []) if rel.get("status") == "completed"
+                   for c in rel.get("versionCodes", [])]
+          if not codes:
+              raise SystemExit("Aucune version entièrement déployée en production.")
+          code = max(codes)
+          print(f"Version en production : versionCode {code}")
+
+          keys = check(s.get(f"{BASE}/generatedApks/{code}")).json().get("generatedApks", [])
+          apk = next((k for k in keys if "generatedUniversalApk" in k), None)
+          if apk is None:
+              raise SystemExit("Aucun APK universel généré pour cette version.")
+          print("Certificat SHA-256 :", apk.get("certificateSha256Hash"))
+          dl = apk["generatedUniversalApk"]["downloadId"]
+
+          r = check(s.get(f"{BASE}/generatedApks/{code}/downloads/{dl}:download",
+                          params={"alt": "media"}, stream=True))
+          with open("app.apk", "wb") as f:
+              for chunk in r.iter_content(1024 * 1024):
+                  f.write(chunk)
+          PY
+          python fetch_apk.py
+
+      - name: Publier sur le dépôt public
+        env:
+          GH_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
+          REPO: H-DEV-243/H-BIBLE-APP
+        run: |
+          set -euo pipefail
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -n 1)
+          VERSION=$("$AAPT" dump badging app.apk | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
+          test -n "$VERSION"
+          FILE="H-Bible-$VERSION.apk"
+          mv app.apk "$FILE"
+          if gh release view "v$VERSION" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" "$FILE" -R "$REPO" --clobber
+          else
+            gh release create "v$VERSION" "$FILE" -R "$REPO" --latest \
+              --title "H-Bible $VERSION" \
+              --notes "APK universel signé par Google Play (version de production)."
+          fi
