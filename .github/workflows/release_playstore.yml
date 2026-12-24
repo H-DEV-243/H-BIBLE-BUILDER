@@ -134,3 +134,19 @@ jobs:
               python scripts/play_tracks.py list
               ;;
           esac
+
+  lancer_apk:
+    name: 📦 Lancer la publication de l'APK
+    needs: execution
+    if: >-
+      ${{ !inputs.dry_run &&
+      ((inputs.action == 'Envoyer la dernière version interne en production' && inputs.rollout_percent == '100') ||
+      inputs.action == 'Passer à 100 %') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Démarrer [03]
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release_android.yml -R "$GITHUB_REPOSITORY" --ref main -f attendre=true

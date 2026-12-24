@@ -7,6 +7,10 @@ on:
         description: "Rendre cette mise à jour obligatoire"
         type: boolean
         default: false
+      attendre:
+        description: "Attendre 20 min puis vérifier toutes les 6 min (utilisé par [06])"
+        type: boolean
+        default: false
 
 concurrency:
   group: publish-apk
@@ -15,82 +19,109 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     permissions: {}
     steps:
       - name: Installer les dépendances
         run: pip install google-auth requests
 
-      - name: Télécharger l'APK universel de la version en production
+      - name: Publier l'APK de la version en production
         env:
           PLAY_STORE_JSON: ${{ secrets.PLAY_STORE_JSON }}
+          GH_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
+          ATTENDRE: ${{ inputs.attendre }}
         run: |
-          cat > fetch_apk.py <<'PY'
-          import json, os
+          cat > publish.py <<'PY'
+          import glob, json, os, re, subprocess, time
           from google.oauth2 import service_account
           from google.auth.transport.requests import AuthorizedSession
 
-          PKG = "com.h.h_bible"
-          BASE = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/{PKG}"
-
+          REPO = "H-DEV-243/H-BIBLE-APP"
+          BASE = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.h.h_bible"
           creds = service_account.Credentials.from_service_account_info(
               json.loads(os.environ["PLAY_STORE_JSON"]),
-              scopes=["https://www.googleapis.com/auth/androidpublisher"],
-          )
+              scopes=["https://www.googleapis.com/auth/androidpublisher"])
           s = AuthorizedSession(creds)
 
           def check(r):
               if not r.ok:
-                  raise SystemExit(f"Erreur API {r.status_code} : {r.text}")
+                  raise RuntimeError(f"Erreur API {r.status_code} : {r.text}")
               return r
 
-          edit = check(s.post(f"{BASE}/edits", json={})).json()["id"]
-          try:
-              track = check(s.get(f"{BASE}/edits/{edit}/tracks/production")).json()
-          finally:
-              s.delete(f"{BASE}/edits/{edit}")
+          def gh(*args):
+              return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
 
-          codes = [int(c)
-                   for rel in track.get("releases", []) if rel.get("status") == "completed"
-                   for c in rel.get("versionCodes", [])]
-          if not codes:
-              raise SystemExit("Aucune version entièrement déployée en production.")
-          code = max(codes)
-          print(f"Version en production : versionCode {code}")
+          def production_code():
+              edit = check(s.post(f"{BASE}/edits", json={})).json()["id"]
+              try:
+                  track = check(s.get(f"{BASE}/edits/{edit}/tracks/production")).json()
+              finally:
+                  s.delete(f"{BASE}/edits/{edit}")
+              codes = [int(c)
+                       for rel in track.get("releases", []) if rel.get("status") == "completed"
+                       for c in rel.get("versionCodes", [])]
+              if not codes:
+                  raise RuntimeError("Aucune version entièrement déployée en production.")
+              return max(codes)
 
-          keys = check(s.get(f"{BASE}/generatedApks/{code}")).json().get("generatedApks", [])
-          apk = next((k for k in keys if "generatedUniversalApk" in k), None)
-          if apk is None:
-              raise SystemExit("Aucun APK universel généré pour cette version.")
-          print("Certificat SHA-256 :", apk.get("certificateSha256Hash"))
-          dl = apk["generatedUniversalApk"]["downloadId"]
+          def remember(name):
+              with open(os.environ["GITHUB_ENV"], "a") as f:
+                  f.write(f"VERSION={name}\n")
 
-          r = check(s.get(f"{BASE}/generatedApks/{code}/downloads/{dl}:download",
-                          params={"alt": "media"}, stream=True))
-          with open("app.apk", "wb") as f:
-              for chunk in r.iter_content(1024 * 1024):
-                  f.write(chunk)
+          def publish():
+              code = production_code()
+              print(f"Version en production : versionCode {code}")
+              for asset in gh("api", f"repos/{REPO}/releases", "--paginate", "-q", ".[].assets[].name").split():
+                  m = re.fullmatch(rf"H-Bible-(.+)-{code}\.apk", asset)
+                  if m:
+                      print("Déjà sur GitHub, rien à faire.")
+                      remember(m.group(1))
+                      return
+              keys = check(s.get(f"{BASE}/generatedApks/{code}")).json().get("generatedApks", [])
+              apk = next((k for k in keys if "generatedUniversalApk" in k), None)
+              if apk is None:
+                  raise RuntimeError("APK universel pas encore disponible.")
+              dl = apk["generatedUniversalApk"]["downloadId"]
+              data = check(s.get(f"{BASE}/generatedApks/{code}/downloads/{dl}:download",
+                                 params={"alt": "media"}))
+              with open("app.apk", "wb") as f:
+                  f.write(data.content)
+              aapt = sorted(glob.glob(os.environ["ANDROID_HOME"] + "/build-tools/*/aapt"))[-1]
+              badging = subprocess.run([aapt, "dump", "badging", "app.apk"],
+                                       check=True, capture_output=True, text=True).stdout
+              name = re.search(r"versionName='([^']*)'", badging).group(1)
+              file = f"H-Bible-{name}-{code}.apk"
+              os.replace("app.apk", file)
+              tag = f"v{name}"
+              tags = [r["tagName"] for r in json.loads(
+                  gh("release", "list", "-R", REPO, "-L", "1000", "--json", "tagName"))]
+              if tag in tags:
+                  tag = f"v{name}-{code}"
+              if tag in tags:
+                  gh("release", "upload", tag, file, "-R", REPO, "--clobber")
+              else:
+                  gh("release", "create", tag, file, "-R", REPO, "--latest",
+                     "--title", f"H-Bible {name}",
+                     "--notes", f"APK universel signé par Google Play (versionCode {code}).")
+              remember(name)
+              print(f"{tag} publiée")
+
+          wait = os.environ.get("ATTENDRE") == "true"
+          attempts = 20 if wait else 1
+          if wait:
+              print("Attente de 20 minutes...", flush=True)
+              time.sleep(20 * 60)
+          for attempt in range(1, attempts + 1):
+              try:
+                  publish()
+                  break
+              except Exception as e:
+                  print(f"Essai {attempt}/{attempts} : {e}", flush=True)
+                  if attempt == attempts:
+                      raise
+                  time.sleep(6 * 60)
           PY
-          python fetch_apk.py
-
-      - name: Publier sur le dépôt public
-        env:
-          GH_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
-          REPO: H-DEV-243/H-BIBLE-APP
-        run: |
-          set -euo pipefail
-          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -n 1)
-          VERSION=$("$AAPT" dump badging app.apk | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
-          test -n "$VERSION"
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          FILE="H-Bible-$VERSION.apk"
-          mv app.apk "$FILE"
-          if gh release view "v$VERSION" -R "$REPO" >/dev/null 2>&1; then
-            gh release upload "v$VERSION" "$FILE" -R "$REPO" --clobber
-          else
-            gh release create "v$VERSION" "$FILE" -R "$REPO" --latest \
-              --title "H-Bible $VERSION" \
-              --notes "APK universel signé par Google Play (version de production)."
-          fi
+          python publish.py
 
       - name: Rendre la mise à jour obligatoire (Firestore)
         if: ${{ inputs.obligatoire }}
