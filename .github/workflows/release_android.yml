@@ -105,23 +105,44 @@ jobs:
                   raise RuntimeError("APK universel pas encore disponible.")
 
               standalone = apk.get("generatedStandaloneApks", [])
+              if not isinstance(standalone, list):
+                  raise RuntimeError("Réponse Google Play invalide : generatedStandaloneApks n'est pas une liste.")
+              print(f"Google Play a retourné {len(standalone)} APK autonome(s) pour versionCode {code}.")
+              if standalone:
+                  variants = [item.get("variantId") for item in standalone]
+                  print(f"Variantes autonomes retournées : {variants}")
+                  if any(not item.get("downloadId") or item.get("variantId") is None for item in standalone):
+                      raise RuntimeError("Métadonnées incomplètes dans generatedStandaloneApks.")
+
               if existing_tag:
                   remember(name)
-                  print(f"APK universel déjà présent dans {existing_tag}; recherche des APK autonomes manquants.")
+                  print(f"APK universel déjà présent dans {existing_tag}; vérification des APK autonomes.")
+                  if not standalone:
+                      print(
+                          "Google Play n'a généré aucun APK autonome pour cette version. "
+                          "Aucun APK autonome à ajouter; l'APK universel reste disponible."
+                      )
+                      return
                   downloads = [
                       (f"standalone-{item['variantId']}", item["downloadId"])
                       for item in standalone
                       if f"H-Bible-{name}-{code}-standalone-{item['variantId']}.apk" not in existing_assets
                   ]
                   if not downloads:
-                      print(f"Tous les APK autonomes sont déjà présents dans {existing_tag}. Rien à ajouter.")
+                      print(f"Les {len(standalone)} APK autonomes générés sont déjà présents dans {existing_tag}. Rien à ajouter.")
                       return
+                  print(f"{len(downloads)} APK autonome(s) manquant(s) seront téléchargés.")
               else:
                   downloads = [("universal", apk["generatedUniversalApk"]["downloadId"])]
                   downloads.extend(
                       (f"standalone-{item['variantId']}", item["downloadId"])
                       for item in standalone
                   )
+                  if not standalone:
+                      print(
+                          "Google Play n'a généré aucun APK autonome pour cette version; "
+                          "la release contiendra uniquement l'APK universel."
+                      )
 
               final_files = []
               for label, download_id in downloads:
