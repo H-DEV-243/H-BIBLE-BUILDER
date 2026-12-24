@@ -84,30 +84,50 @@ jobs:
               apk = next((k for k in keys if "generatedUniversalApk" in k), None)
               if apk is None:
                   raise RuntimeError("APK universel pas encore disponible.")
-              dl = apk["generatedUniversalApk"]["downloadId"]
-              data = check(s.get(f"{BASE}/generatedApks/{code}/downloads/{dl}:download",
-                                 params={"alt": "media"}, timeout=600))
-              with open("app.apk", "wb") as f:
-                  f.write(data.content)
+
+              downloads = [("universal", apk["generatedUniversalApk"]["downloadId"])]
+              downloads.extend(
+                  (f"standalone-{item['variantId']}", item["downloadId"])
+                  for item in apk.get("generatedStandaloneApks", [])
+              )
+
+              release_files = []
+              for label, dl in downloads:
+                  data = check(s.get(f"{BASE}/generatedApks/{code}/downloads/{dl}:download",
+                                     params={"alt": "media"}, timeout=600))
+                  filename = f"app-{label}.apk"
+                  with open(filename, "wb") as f:
+                      f.write(data.content)
+                  release_files.append(filename)
+
               aapt = sorted(glob.glob(os.environ["ANDROID_HOME"] + "/build-tools/*/aapt"))[-1]
-              badging = subprocess.run([aapt, "dump", "badging", "app.apk"],
+              badging = subprocess.run([aapt, "dump", "badging", release_files[0]],
                                        check=True, capture_output=True, text=True).stdout
               name = re.search(r"versionName='([^']*)'", badging).group(1)
-              file = f"H-Bible-{name}-{code}.apk"
-              os.replace("app.apk", file)
+
+              final_files = []
+              for filename in release_files:
+                  if filename == "app-universal.apk":
+                      target = f"H-Bible-{name}-{code}.apk"
+                  else:
+                      label = filename[len("app-"):-len(".apk")]
+                      target = f"H-Bible-{name}-{code}-{label}.apk"
+                  os.replace(filename, target)
+                  final_files.append(target)
+
               tag = f"v{name}"
               tags = [r["tagName"] for r in json.loads(
                   gh("release", "list", "-R", REPO, "-L", "1000", "--json", "tagName"))]
               if tag in tags:
                   tag = f"v{name}-{code}"
               if tag in tags:
-                  gh("release", "upload", tag, file, "-R", REPO, "--clobber")
+                  gh("release", "upload", tag, *final_files, "-R", REPO, "--clobber")
               else:
-                  gh("release", "create", tag, file, "-R", REPO, "--latest",
+                  gh("release", "create", tag, *final_files, "-R", REPO, "--latest",
                      "--title", f"H-Bible {name}",
-                     "--notes", f"APK universel signé par Google Play (versionCode {code}).")
+                     "--notes", f"APK universel et APK autonomes signés par Google Play (versionCode {code}).")
               remember(name)
-              print(f"{tag} publiée")
+              print(f"{tag} publiée avec {len(final_files)} APK")
 
           deadline = time.time() + 330 * 60
           if os.environ.get("ATTENDRE") == "true":
