@@ -19,7 +19,7 @@ jobs:
         run: |
           RELEASE_JSON="$(gh api repos/H-DEV-243/H-BIBLE-APP/releases --paginate | jq -s '[.[][] | select(.draft == false and .prerelease == false)] | sort_by(.published_at) | last // empty')"
 
-          if [[ -z "$RELEASE_JSON" ]]; then
+          if [[ -z "$RELEASE_JSON" || "$RELEASE_JSON" == "null" ]]; then
             echo "::error::Aucune release publiée (hors brouillons et préversions) trouvée dans H-BIBLE-APP."
             exit 1
           fi
@@ -111,8 +111,8 @@ jobs:
           {
             echo "## Synchronisation Firestore terminée"
             echo
-            printf '%s\n' '- Dépôt source : `H-DEV-243/H-BIBLE-APP`'
+            printf '%s\\n' '- Dépôt source : `H-DEV-243/H-BIBLE-APP`'
             printf '%s\n' "- Tag GitHub : \`$RELEASE_TAG\`"
             printf '%s\n' "- Version écrite et relue : \`$RELEASE_VERSION\`"
-            printf '%s\n' '- Champ : `config/branding.required_version`'
+            printf '%s\\n' '- Champ : `config/branding.required_version`'
           } >> "$GITHUB_STEP_SUMMARY"
