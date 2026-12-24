@@ -11,6 +11,10 @@ on:
         description: "Attendre 20 min avant le premier essai (utilisé par [06])"
         type: boolean
         default: false
+      completer_anciennes:
+        description: "Ajouter les fichiers manquants aux anciennes releases"
+        type: boolean
+        default: false
 
 # Un nouveau lancement remplace celui qui attend encore
 concurrency:
@@ -26,19 +30,21 @@ jobs:
       - name: Installer les dépendances
         run: pip install google-auth requests
 
-      - name: Publier l'APK de la version en production
+      - name: Publier les 4 fichiers depuis Google Play
         env:
           PLAY_STORE_JSON: ${{ secrets.PLAY_STORE_JSON }}
           GH_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
           ATTENDRE: ${{ inputs.attendre }}
+          COMPLETER: ${{ inputs.completer_anciennes }}
         run: |
           cat > publish.py <<'PY'
-          import glob, json, os, re, subprocess, time
+          import glob, json, os, re, subprocess, time, zipfile
           from google.oauth2 import service_account
           from google.auth.transport.requests import AuthorizedSession
 
           REPO = "H-DEV-243/H-BIBLE-APP"
           BASE = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.h.h_bible"
+          ABIS = {"arm64": "arm64_v8a", "armv7": "armeabi_v7a", "x86_64": "x86_64"}
           s = None
 
           def check(r):
@@ -48,6 +54,13 @@ jobs:
 
           def gh(*args):
               return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
+
+          def connect():
+              global s
+              creds = service_account.Credentials.from_service_account_info(
+                  json.loads(os.environ["PLAY_STORE_JSON"]),
+                  scopes=["https://www.googleapis.com/auth/androidpublisher"])
+              s = AuthorizedSession(creds)
 
           def production_code():
               edit = check(s.post(f"{BASE}/edits", json={}, timeout=60)).json()["id"]
@@ -62,158 +75,142 @@ jobs:
                   raise RuntimeError("Aucune version entièrement déployée en production.")
               return max(codes)
 
-          def remember(name):
-              with open(os.environ["GITHUB_ENV"], "a") as f:
-                  f.write(f"VERSION={name}\n")
+          def releases():
+              rows = gh("api", f"repos/{REPO}/releases", "--paginate", "--jq",
+                        '.[] | [.tag_name, ([.assets[].name] | join("|"))] | @tsv')
+              result = []
+              for row in rows.splitlines():
+                  tag, _, names = row.partition("\t")
+                  result.append((tag, set(filter(None, names.split("|")))))
+              return result
 
-          def publish():
-              global s
-              creds = service_account.Credentials.from_service_account_info(
-                  json.loads(os.environ["PLAY_STORE_JSON"]),
-                  scopes=["https://www.googleapis.com/auth/androidpublisher"])
-              s = AuthorizedSession(creds)
-              code = production_code()
-              print(f"Version en production : versionCode {code}")
+          def download(code, download_id, destination):
+              r = check(s.get(f"{BASE}/generatedApks/{code}/downloads/{download_id}:download",
+                              params={"alt": "media"}, timeout=600))
+              if not r.content.startswith(b"PK"):
+                  raise RuntimeError(f"{code} : fichier téléchargé invalide.")
+              with open(destination, "wb") as f:
+                  f.write(r.content)
 
-              # Associer les assets à leur release pour pouvoir compléter la bonne release.
-              release_rows = gh(
-                  "api", f"repos/{REPO}/releases", "--paginate", "--jq",
-                  '.[] | [.tag_name, ([.assets[].name] | join("|"))] | @tsv'
-              )
-              releases = []
-              existing_tag = None
-              existing_assets = set()
-              name = None
-              for row in release_rows.splitlines():
-                  tag, _, assets_text = row.partition("\t")
-                  assets = set(filter(None, assets_text.split("|")))
-                  releases.append((tag, assets))
-                  for asset in assets:
-                      match = re.fullmatch(rf"H-Bible-(.+)-{code}\.apk", asset)
-                      if match:
-                          existing_tag = tag
-                          existing_assets = assets
-                          name = match.group(1)
-                          break
-                  if existing_tag:
-                      break
+          def build_apks(code, splits, abi, target):
+              variants = [x.get("variantId", 0) for x in splits
+                          if x.get("splitId", "").endswith(f"config.{abi}")]
+              if not variants:
+                  raise RuntimeError(f"{code} : aucun split pour {abi}.")
+              variant = min(variants)
+              with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+                  for x in splits:
+                      sid = x.get("splitId", "")
+                      module = x.get("moduleName", "base")
+                      other_abi = any(sid.endswith(f"config.{a}") for a in ABIS.values() if a != abi)
+                      if x.get("variantId", 0) != variant or other_abi:
+                          continue
+                      entry = "base.apk" if module == "base" and not sid else f"{module}-{sid or 'master'}.apk"
+                      download(code, x["downloadId"], "split.apk")
+                      z.write("split.apk", entry)
+                  if "base.apk" not in z.namelist():
+                      raise RuntimeError(f"{code} : APK de base introuvable (variante {variant}).")
+                  print(f"{target} (variante {variant}) : {z.namelist()}")
 
-              # Récupérer les APK générés par Google Play, même si l'universel existe déjà.
+          def publish(code):
+              universal = re.compile(rf"H-Bible-(.+)-{code}\.apk")
+              found = [(t, a, m.group(1)) for t, a in releases() for n in a
+                       if (m := universal.fullmatch(n))]
+              # En cas de doublon, préférer la release dont le tag contient la date
+              found.sort(key=lambda f: 0 if re.search(r"-\d{4}-\d{2}-\d{2}-\d+$", f[0]) else 1)
+              tag, assets, name = found[0] if found else (None, set(), None)
+              if name:
+                  wanted = {f"H-Bible-{name}-{code}-{label}.apks" for label in ABIS}
+                  if wanted <= assets:
+                      print(f"{code} : les 4 fichiers sont déjà sur GitHub.")
+                      return name
+
               keys = check(s.get(f"{BASE}/generatedApks/{code}", timeout=60)).json().get("generatedApks", [])
-              apk = next((item for item in keys if "generatedUniversalApk" in item), None)
-              if apk is None:
-                  raise RuntimeError("APK universel pas encore disponible.")
+              key = next((k for k in keys if "generatedUniversalApk" in k), None)
+              if key is None:
+                  raise RuntimeError(f"{code} : APK universel pas encore disponible.")
+              files = []
+              if not tag:
+                  download(code, key["generatedUniversalApk"]["downloadId"], "universal.apk")
+                  aapt = sorted(glob.glob(os.environ["ANDROID_HOME"] + "/build-tools/*/aapt"))[-1]
+                  badging = subprocess.run([aapt, "dump", "badging", "universal.apk"],
+                                           check=True, capture_output=True, text=True).stdout
+                  name = re.search(r"versionName='([^']*)'", badging).group(1)
+                  os.replace("universal.apk", f"H-Bible-{name}-{code}.apk")
+                  files.append(f"H-Bible-{name}-{code}.apk")
 
-              standalone = apk.get("generatedStandaloneApks", [])
-              if not isinstance(standalone, list):
-                  raise RuntimeError("Réponse Google Play invalide : generatedStandaloneApks n'est pas une liste.")
-              print(f"Google Play a retourné {len(standalone)} APK autonome(s) pour versionCode {code}.")
-              if standalone:
-                  variants = [item.get("variantId") for item in standalone]
-                  print(f"Variantes autonomes retournées : {variants}")
-                  if any(not item.get("downloadId") or item.get("variantId") is None for item in standalone):
-                      raise RuntimeError("Métadonnées incomplètes dans generatedStandaloneApks.")
+              for label, abi in ABIS.items():
+                  target = f"H-Bible-{name}-{code}-{label}.apks"
+                  if target not in assets:
+                      build_apks(code, key.get("generatedSplitApks", []), abi, target)
+                      files.append(target)
 
-              if existing_tag:
-                  remember(name)
-                  print(f"APK universel déjà présent dans {existing_tag}; vérification des APK autonomes.")
-                  if not standalone:
-                      print(
-                          "Google Play n'a généré aucun APK autonome pour cette version. "
-                          "Aucun APK autonome à ajouter; l'APK universel reste disponible."
-                      )
-                      return
-                  downloads = [
-                      (f"standalone-{item['variantId']}", item["downloadId"])
-                      for item in standalone
-                      if f"H-Bible-{name}-{code}-standalone-{item['variantId']}.apk" not in existing_assets
-                  ]
-                  if not downloads:
-                      print(f"Les {len(standalone)} APK autonomes générés sont déjà présents dans {existing_tag}. Rien à ajouter.")
-                      return
-                  print(f"{len(downloads)} APK autonome(s) manquant(s) seront téléchargés.")
-              else:
-                  downloads = [("universal", apk["generatedUniversalApk"]["downloadId"])]
-                  downloads.extend(
-                      (f"standalone-{item['variantId']}", item["downloadId"])
-                      for item in standalone
-                  )
-                  if not standalone:
-                      print(
-                          "Google Play n'a généré aucun APK autonome pour cette version; "
-                          "la release contiendra uniquement l'APK universel."
-                      )
-
-              final_files = []
-              for label, download_id in downloads:
-                  data = check(s.get(
-                      f"{BASE}/generatedApks/{code}/downloads/{download_id}:download",
-                      params={"alt": "media"}, timeout=600
-                  ))
-                  filename = f"app-{label}.apk"
-                  with open(filename, "wb") as f:
-                      f.write(data.content)
-
-                  if label == "universal":
-                      aapt = sorted(glob.glob(os.environ["ANDROID_HOME"] + "/build-tools/*/aapt"))[-1]
-                      badging = subprocess.run(
-                          [aapt, "dump", "badging", filename],
-                          check=True, capture_output=True, text=True
-                      ).stdout
-                      version_match = re.search(r"versionName='([^']*)'", badging)
-                      if not version_match:
-                          raise RuntimeError("Impossible de lire versionName dans l'APK universel.")
-                      name = version_match.group(1)
-
-                  if label == "universal":
-                      target = f"H-Bible-{name}-{code}.apk"
-                  else:
-                      target = f"H-Bible-{name}-{code}-{label}.apk"
-                  os.replace(filename, target)
-                  final_files.append(target)
-
-              if existing_tag:
-                  # Ne jamais remplacer l'universel ni les APK déjà publiés.
-                  gh("release", "upload", existing_tag, *final_files, "-R", REPO)
-                  print(f"{existing_tag} complétée avec {len(final_files)} APK autonome(s).")
+              if tag:
+                  gh("release", "upload", tag, *files, "-R", REPO)
               else:
                   tag = f"v{name}"
-                  tags = [item["tagName"] for item in json.loads(
-                      gh("release", "list", "-R", REPO, "-L", "1000", "--json", "tagName")
-                  )]
-                  if tag in tags:
+                  if tag in [t for t, _ in releases()]:
                       tag = f"v{name}-{code}"
-                  if tag in tags:
-                      gh("release", "upload", tag, *final_files, "-R", REPO, "--clobber")
-                  else:
-                      gh("release", "create", tag, *final_files, "-R", REPO, "--latest",
-                         "--title", f"H-Bible {name}",
-                         "--notes", f"APK universel et APK autonomes signés par Google Play (versionCode {code}).")
-                  print(f"{tag} publiée avec {len(final_files)} APK")
+                  notes = (f"Signé par Google Play (versionCode {code}).\n\n"
+                           "- **.apk** : universel, s'installe directement. En cas de doute, prenez celui-ci.\n"
+                           "- **.apks** : plus léger, par processeur (arm64 pour la plupart des téléphones récents). "
+                           "Nécessite un installeur comme APKMirror Installer.")
+                  gh("release", "create", tag, *files, "-R", REPO, "--latest",
+                     "--title", f"H-Bible {name}", "--notes", notes)
+              for f in files:
+                  os.remove(f)
+              print(f"{tag} : {len(files)} fichier(s) ajouté(s).")
+              return name
 
-              remember(name)
+          def warn(msg):
+              print(f"::warning title=APK non publie::{msg}")
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                  f.write(f"## APK non publié\n\n{msg}\n")
 
-          deadline = time.time() + 330 * 60
-          if os.environ.get("ATTENDRE") == "true":
-              print("Attente de 20 minutes...", flush=True)
-              time.sleep(20 * 60)
-          attempt = 0
-          while True:
-              attempt += 1
-              try:
-                  publish()
-                  break
-              except Exception as e:
-                  detail = getattr(e, "stderr", None) or str(e)
-                  detail = " ".join(detail.split())[:500]
-                  print(f"Essai {attempt} non abouti : {detail}", flush=True)
-                  if time.time() + 6 * 60 > deadline:
-                      msg = f"APK NON publie apres {attempt} essais. Derniere erreur : {detail}"
-                      print(f"::warning title=APK non publie::{msg}")
-                      with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-                          f.write(f"## APK non publié\n\n{msg}\n")
-                      break
-                  time.sleep(6 * 60)
+          def detail(e):
+              return " ".join((getattr(e, "stderr", None) or str(e)).split())[:500]
+
+          def complete_all():
+              connect()
+              codes = sorted({int(m.group(1)) for _, a in releases() for n in a
+                              if (m := re.fullmatch(r"H-Bible-.+-(\d+)\.apk", n))})
+              failed = []
+              for code in codes:
+                  try:
+                      publish(code)
+                  except Exception as e:
+                      print(f"{code} : {detail(e)}", flush=True)
+                      failed.append(code)
+              if failed:
+                  warn(f"Versions non completees : {failed}")
+
+          def publish_production():
+              deadline = time.time() + 330 * 60
+              if os.environ.get("ATTENDRE") == "true":
+                  print("Attente de 20 minutes...", flush=True)
+                  time.sleep(20 * 60)
+              attempt = 0
+              while True:
+                  attempt += 1
+                  try:
+                      connect()
+                      code = production_code()
+                      print(f"Version en production : versionCode {code}")
+                      name = publish(code)
+                      with open(os.environ["GITHUB_ENV"], "a") as f:
+                          f.write(f"VERSION={name}\n")
+                      return
+                  except Exception as e:
+                      print(f"Essai {attempt} non abouti : {detail(e)}", flush=True)
+                      if time.time() + 6 * 60 > deadline:
+                          warn(f"APK NON publie apres {attempt} essais. Derniere erreur : {detail(e)}")
+                          return
+                      time.sleep(6 * 60)
+
+          if os.environ.get("COMPLETER") == "true":
+              complete_all()
+          else:
+              publish_production()
           PY
           python publish.py
 
