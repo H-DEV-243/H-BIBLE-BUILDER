@@ -134,10 +134,9 @@ jobs:
                   raise SystemExit(f"{code} : versionName introuvable dans l'APK universel")
               name = match.group(1)
 
-              # La plus recente garde le tag exact attendu par l'application.
               # Meme versionName pour plusieurs codes : le code distingue chaque release.
-          # La plus recente conserve le tag court attendu par [03].
-          tag = f"v{name}" if code == newest else f"v{name}-{code}"
+              # La plus recente conserve le tag court attendu par [03].
+              tag = f"v{name}" if code == newest else f"v{name}-{code}"
               universal_file = f"H-Bible-{name}-{code}.apk"
 
               # Lire les assets du tag existant pour n'ajouter que les fichiers absents.
