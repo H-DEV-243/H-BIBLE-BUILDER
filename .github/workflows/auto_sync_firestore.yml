@@ -1,81 +1,118 @@
-name: "[01] FIREBASE — Synchronisation Firestore"
+name: "[01] FIREBASE — Synchronisation manuelle Firestore"
 
 on:
-  schedule:
-    - cron: '*/10 * * * *' # Vérification toutes les 10 minutes (Gratuit)
-  workflow_dispatch: # Permet aussi de le lancer manuellement
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  check-and-trigger:
+  sync-latest-release:
+    name: Synchroniser la dernière release publiée
     runs-on: ubuntu-latest
-    permissions:
-      actions: write
-      contents: read
-    steps:
-      # 🔄 ÉTAPE D'ASPIRATION DU CODE PRIVÉ (AJOUTÉE)
-      - name: Checkout Private Code
-        uses: actions/checkout@v4
-        with:
-          repository: 'H-DEV-243/H_BIBLE'
-          token: ${{ secrets.GH_PRIVATE_TOKEN }}
-          ref: 'main'
 
+    steps:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
-
-      - name: Cache npm packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-firebase-admin-v1
-          restore-keys: |
-            ${{ runner.os }}-npm-firebase-admin-
+          node-version: "20"
 
       - name: Install Firebase Admin
-        run: npm install firebase-admin
+        run: npm install --no-save firebase-admin
 
-      - name: Get Version from Firestore
-        id: firestore
-        run: node scripts/get_version.js
+      - name: Get latest published GitHub release
+        id: release
         env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-
-      - name: Get Latest GitHub Release
-        id: github
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # On récupère le dernier tag de release sur le dépôt de l'application
-          LATEST_TAG=$(gh release list --repo H-DEV-243/H-BIBLE-APP --limit 1 --json tagName --jq '.[0].tagName // empty')
-          if [[ -z "$LATEST_TAG" ]]; then
-            echo "::warning::Aucune release trouvée dans H-BIBLE-APP. Aucun build ne sera déclenché."
-            echo "LATEST=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          RELEASE_JSON="$(gh api repos/H-DEV-243/H-BIBLE-APP/releases --paginate | jq -s '[.[][] | select(.draft == false and .prerelease == false)] | sort_by(.published_at) | last // empty')"
 
-          LATEST_TAG="${LATEST_TAG#v}"
-          LATEST_TAG="${LATEST_TAG%.AAB}"
-
-          if [[ "$LATEST_TAG" =~ ^(.+)-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]+$ ]]; then
-            LATEST_VERSION="${BASH_REMATCH[1]}"
-          else
-            echo "::error::Format de tag inattendu dans H-BIBLE-APP : $LATEST_TAG"
+          if [[ -z "$RELEASE_JSON" ]]; then
+            echo "::error::Aucune release publiée (hors brouillons et préversions) trouvée dans H-BIBLE-APP."
             exit 1
           fi
 
-          echo "Dernière version publiée sur GitHub : $LATEST_VERSION"
-          echo "LATEST=$LATEST_VERSION" >> "$GITHUB_OUTPUT"
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG="$(jq -r '.tag_name // empty' <<< "$RELEASE_JSON")"
 
-      - name: Compare and Trigger Build
-        if: steps.firestore.outputs.VERSION != '' && steps.github.outputs.LATEST != '' && steps.firestore.outputs.VERSION != steps.github.outputs.LATEST
-        run: |
-          echo "🚀 Décalage détecté !"
-          echo "Firestore: ${{ steps.firestore.outputs.VERSION }}"
-          echo "GitHub: ${{ steps.github.outputs.LATEST }}"
-          echo "Déclenchement du build Android (APK + AAB)..."
-          gh workflow run release_android.yml --repo H-DEV-243/H-BIBLE-BUILDER --ref main
-          gh workflow run release_android_aab.yml --repo H-DEV-243/H-BIBLE-BUILDER --ref main
+          if [[ "$TAG" != v* ]]; then
+            echo "::error::Le tag de la dernière release ne commence pas par le préfixe attendu 'v' : $TAG"
+            exit 1
+          fi
+
+          # Le 'v' est uniquement un préfixe GitHub : on le retire, sans toucher au reste du tag.
+          VERSION="${TAG#v}"
+
+          if [[ -z "$VERSION" ]]; then
+            echo "::error::La version extraite du tag est vide."
+            exit 1
+          fi
+
+          echo "Release sélectionnée : $TAG"
+          echo "Version destinée à Firestore : $VERSION"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Update and verify Firestore required_version
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          REQUIRED_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          node <<'NODE'
+          const { initializeApp, cert } = require("firebase-admin/app");
+          const { getFirestore } = require("firebase-admin/firestore");
+
+          async function main() {
+            const rawServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT;
+            const version = process.env.REQUIRED_VERSION;
+
+            if (!rawServiceAccount) {
+              throw new Error("Le secret FIREBASE_SERVICE_ACCOUNT est absent.");
+            }
+            if (!version) {
+              throw new Error("La version à synchroniser est absente.");
+            }
+
+            const serviceAccount = JSON.parse(rawServiceAccount);
+            initializeApp({ credential: cert(serviceAccount) });
+
+            const db = getFirestore("config");
+            const brandingRef = db.collection("config").doc("branding");
+            const currentDoc = await brandingRef.get();
+
+            if (!currentDoc.exists) {
+              throw new Error("Le document config/branding est introuvable.");
+            }
+
+            await brandingRef.update({ required_version: version });
+
+            const verifiedDoc = await brandingRef.get();
+            const savedVersion = verifiedDoc.data()?.required_version;
+
+            if (savedVersion !== version) {
+              throw new Error(
+                `Vérification échouée : valeur attendue "${version}", valeur lue "${savedVersion}".`
+              );
+            }
+
+            console.log(`Synchronisation Firestore vérifiée : required_version=${savedVersion}`);
+          }
+
+          main().catch((error) => {
+            console.error("Échec de la synchronisation Firestore :", error);
+            process.exit(1);
+          });
+          NODE
+
+      - name: Write summary
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          {
+            echo "## Synchronisation Firestore terminée"
+            echo
+            echo "- Dépôt source : `H-DEV-243/H-BIBLE-APP`"
+            echo "- Tag GitHub : `$RELEASE_TAG`"
+            echo "- Version écrite et relue : `$RELEASE_VERSION`"
+            echo "- Champ : `config/branding.required_version`"
+          } >> "$GITHUB_STEP_SUMMARY"
