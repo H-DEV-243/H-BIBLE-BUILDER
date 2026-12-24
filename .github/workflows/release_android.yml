@@ -89,7 +89,7 @@ jobs:
                   assets = set(filter(None, assets_text.split("|")))
                   releases.append((tag, assets))
                   for asset in assets:
-                      match = re.fullmatch(rf"H-Bible-(.+)-{code}\\.apk", asset)
+                      match = re.fullmatch(rf"H-Bible-(.+)-{code}\.apk", asset)
                       if match:
                           existing_tag = tag
                           existing_assets = assets
