@@ -1,4 +1,4 @@
-name: "[08] NETTOYAGE - Supprimer les releases publiques"
+name: "[08] NETTOYAGE - Supprimer les releases (public et privés)"
 
 on:
   workflow_dispatch:
@@ -8,19 +8,30 @@ on:
         required: true
         type: string
       garder_derniere:
-        description: "Garder la dernière release"
+        description: "Garder la dernière release de chaque dépôt"
         type: boolean
         default: false
 
 jobs:
   cleanup:
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repo: H-DEV-243/H-BIBLE-APP
+            secret: PUBLIC_REPO_TOKEN
+          - repo: H-DEV-243/H_BIBLE
+            secret: GH_PRIVATE_TOKEN
+          - repo: H-DEV-243/H-BIBLE-BUILDER
+            secret: GITHUB_TOKEN
     steps:
       - name: Supprimer les releases et leurs tags
         env:
-          GH_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
-          REPO: H-DEV-243/H-BIBLE-APP
+          GH_TOKEN: ${{ secrets[matrix.secret] }}
+          REPO: ${{ matrix.repo }}
           CONFIRMATION: ${{ inputs.confirmation }}
           GARDER: ${{ inputs.garder_derniere }}
         run: |
@@ -29,12 +40,12 @@ jobs:
             echo "::error::Confirmation incorrecte, rien n'a été supprimé."
             exit 1
           fi
+          TAGS=$(gh release list -R "$REPO" -L 1000 --json tagName -q '.[].tagName')
           LATEST=""
-          if [ "$GARDER" = "true" ]; then
+          if [ "$GARDER" = "true" ] && [ -n "$TAGS" ]; then
             LATEST=$(gh api "repos/$REPO/releases/latest" -q .tag_name)
             echo "Release conservée : $LATEST"
           fi
-          TAGS=$(gh release list -R "$REPO" -L 1000 --json tagName -q '.[].tagName')
           for tag in $TAGS; do
             if [ "$tag" = "$LATEST" ]; then continue; fi
             echo "Suppression : $tag"
