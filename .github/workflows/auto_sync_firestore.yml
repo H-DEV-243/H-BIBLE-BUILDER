@@ -46,13 +46,30 @@ jobs:
         id: github
         run: |
           # On récupère le dernier tag de release sur le BUILDER REPO
-          LATEST_TAG=$(gh release list --repo H-DEV-243/H-BIBLE-BUILDER --limit 1 --json tagName --jq '.[0].tagName' | sed 's/^v//' | sed 's/\.AAB$//')
-          echo "LATEST=$LATEST_TAG" >> $GITHUB_OUTPUT
+          LATEST_TAG=$(gh release list --repo H-DEV-243/H-BIBLE-APP --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [[ -z "$LATEST_TAG" ]]; then
+            echo "::warning::Aucune release trouvée dans H-BIBLE-APP. Aucun build ne sera déclenché."
+            echo "LATEST=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          LATEST_TAG="${LATEST_TAG#v}"
+          LATEST_TAG="${LATEST_TAG%.AAB}"
+
+          if [[ "$LATEST_TAG" =~ ^(.+)-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]+$ ]]; then
+            LATEST_VERSION="${BASH_REMATCH[1]}"
+          else
+            echo "::error::Format de tag inattendu dans H-BIBLE-APP : $LATEST_TAG"
+            exit 1
+          fi
+
+          echo "Dernière version publiée sur GitHub : $LATEST_VERSION"
+          echo "LATEST=$LATEST_VERSION" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Compare and Trigger Build
-        if: steps.firestore.outputs.VERSION != steps.github.outputs.LATEST
+        if: steps.firestore.outputs.VERSION != '' && steps.github.outputs.LATEST != '' && steps.firestore.outputs.VERSION != steps.github.outputs.LATEST
         run: |
           echo "🚀 Décalage détecté !"
           echo "Firestore: ${{ steps.firestore.outputs.VERSION }}"
