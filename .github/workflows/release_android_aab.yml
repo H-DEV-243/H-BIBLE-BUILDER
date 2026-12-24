@@ -69,21 +69,10 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Cache npm packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-firebase-admin-v1
-          restore-keys: |
-            ${{ runner.os }}-npm-firebase-admin-
-
-      - name: Get Version from Firestore
+      # Nom unique par build (heure de Kinshasa). Firestore n'est plus lu ici.
+      - name: Générer le nom de version
         id: get_version
-        run: |
-          npm install firebase-admin
-          node scripts/get_version.js
-        env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: echo "VERSION=$(TZ=Africa/Kinshasa date +'H-B.1.%H.%M.%S.%-d.%-m.%Y')" >> "$GITHUB_OUTPUT"
 
       - name: Generate Binary Databases
         run: python scripts/compress_to_bin.py

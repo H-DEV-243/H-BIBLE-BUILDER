@@ -2,6 +2,11 @@ name: "[03] ANDROID - Publier l'APK signé par Google Play"
 
 on:
   workflow_dispatch:
+    inputs:
+      obligatoire:
+        description: "Rendre cette mise à jour obligatoire"
+        type: boolean
+        default: false
 
 concurrency:
   group: publish-apk
@@ -76,6 +81,7 @@ jobs:
           AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -n 1)
           VERSION=$("$AAPT" dump badging app.apk | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
           test -n "$VERSION"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           FILE="H-Bible-$VERSION.apk"
           mv app.apk "$FILE"
           if gh release view "v$VERSION" -R "$REPO" >/dev/null 2>&1; then
@@ -85,3 +91,33 @@ jobs:
               --title "H-Bible $VERSION" \
               --notes "APK universel signé par Google Play (version de production)."
           fi
+
+      - name: Rendre la mise à jour obligatoire (Firestore)
+        if: ${{ inputs.obligatoire }}
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          cat > require.py <<'PY'
+          import json, os, re
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import AuthorizedSession
+
+          version = os.environ["VERSION"]
+          if not re.fullmatch(r"H-B\.1(\.\d{1,2}){5}\.\d{4}", version):
+              raise SystemExit(f"Format de version inattendu : {version}")
+
+          info = json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT"])
+          creds = service_account.Credentials.from_service_account_info(
+              info, scopes=["https://www.googleapis.com/auth/datastore"])
+          url = (f"https://firestore.googleapis.com/v1/projects/{info['project_id']}"
+                 "/databases/config/documents/config/branding")
+          r = AuthorizedSession(creds).patch(
+              url,
+              params={"updateMask.fieldPaths": "required_version", "currentDocument.exists": "true"},
+              json={"fields": {"required_version": {"stringValue": version}}},
+          )
+          if not r.ok:
+              raise SystemExit(f"Erreur Firestore {r.status_code} : {r.text}")
+          print(f"required_version = {version}")
+          PY
+          python require.py
