@@ -67,9 +67,10 @@ jobs:
               ["gh", "release", "list", "-R", REPO, "-L", "1000", "--json", "tagName"],
               check=True, capture_output=True, text=True).stdout
           existing = {r["tagName"] for r in json.loads(listing)}
-          seen, failed = set(), []
+          newest, failed = max(wanted), []
 
-          for code in sorted(wanted, reverse=True):
+          # De la plus ancienne a la plus recente
+          for code in sorted(wanted):
               r = s.get(f"{BASE}/generatedApks/{code}")
               keys = r.json().get("generatedApks", []) if r.ok else []
               apk = next((k for k in keys if "generatedUniversalApk" in k), None)
@@ -85,17 +86,16 @@ jobs:
               badging = subprocess.run([aapt, "dump", "badging", "app.apk"],
                                        check=True, capture_output=True, text=True).stdout
               name = re.search(r"versionName='([^']*)'", badging).group(1)
-              tag = f"v{name}"
-              if name in seen:
-                  tag = f"v{name}-{code}"
-              seen.add(name)
+              # La plus recente garde le tag exact attendu par l'application
+              tag = f"v{name}" if code == newest else f"v{name}-{wanted[code]}-{code}"
               if tag in existing:
                   print(f"{code} : {tag} existe deja, ignore")
                   continue
               file = f"H-Bible-{name}-{code}.apk"
               os.replace("app.apk", file)
               subprocess.run([
-                  "gh", "release", "create", tag, file, "-R", REPO, "--latest=false",
+                  "gh", "release", "create", tag, file, "-R", REPO,
+                  f"--latest={'true' if code == newest else 'false'}",
                   "--title", f"H-Bible {name} ({wanted[code]})",
                   "--notes", f"Version de production du {wanted[code]} (versionCode {code}). APK universel signe par Google Play.",
               ], check=True)
