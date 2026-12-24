@@ -12,14 +12,6 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Install Firebase Admin
-        run: npm install --no-save firebase-admin
-
       - name: Get latest published GitHub release
         id: release
         env:
@@ -51,6 +43,14 @@ jobs:
           echo "Version destinée à Firestore : $VERSION"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Firebase Admin
+        run: npm install --no-save --no-package-lock firebase-admin
 
       - name: Update and verify Firestore required_version
         env:
@@ -111,8 +111,8 @@ jobs:
           {
             echo "## Synchronisation Firestore terminée"
             echo
-            echo "- Dépôt source : `H-DEV-243/H-BIBLE-APP`"
-            echo "- Tag GitHub : `$RELEASE_TAG`"
-            echo "- Version écrite et relue : `$RELEASE_VERSION`"
-            echo "- Champ : `config/branding.required_version`"
+            printf '%s\\n' '- Dépôt source : `H-DEV-243/H-BIBLE-APP`'
+            printf '%s\\n' "- Tag GitHub : \`$RELEASE_TAG\`"
+            printf '%s\\n' "- Version écrite et relue : \`$RELEASE_VERSION\`"
+            printf '%s\\n' '- Champ : `config/branding.required_version`'
           } >> "$GITHUB_STEP_SUMMARY"
