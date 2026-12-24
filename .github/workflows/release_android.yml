@@ -199,7 +199,7 @@ jobs:
                       return
                   except Exception as e:
                       print(f"Essai {attempt} non abouti : {detail(e)}", flush=True)
-                      if time.time() + 6 * 60 > deadline:
+                      if time.time() + 1 > deadline:
                           warn(f"APK NON publie apres {attempt} essais. Derniere erreur : {detail(e)}")
                           return
                       time.sleep(1)
