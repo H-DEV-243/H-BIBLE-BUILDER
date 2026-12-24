@@ -8,18 +8,19 @@ on:
         type: boolean
         default: false
       attendre:
-        description: "Attendre 20 min puis vérifier toutes les 6 min (utilisé par [06])"
+        description: "Attendre 20 min avant le premier essai (utilisé par [06])"
         type: boolean
         default: false
 
+# Un nouveau lancement remplace celui qui attend encore
 concurrency:
   group: publish-apk
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 355
     permissions: {}
     steps:
       - name: Installer les dépendances
@@ -38,10 +39,7 @@ jobs:
 
           REPO = "H-DEV-243/H-BIBLE-APP"
           BASE = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.h.h_bible"
-          creds = service_account.Credentials.from_service_account_info(
-              json.loads(os.environ["PLAY_STORE_JSON"]),
-              scopes=["https://www.googleapis.com/auth/androidpublisher"])
-          s = AuthorizedSession(creds)
+          s = None
 
           def check(r):
               if not r.ok:
@@ -52,11 +50,11 @@ jobs:
               return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
 
           def production_code():
-              edit = check(s.post(f"{BASE}/edits", json={})).json()["id"]
+              edit = check(s.post(f"{BASE}/edits", json={}, timeout=60)).json()["id"]
               try:
-                  track = check(s.get(f"{BASE}/edits/{edit}/tracks/production")).json()
+                  track = check(s.get(f"{BASE}/edits/{edit}/tracks/production", timeout=60)).json()
               finally:
-                  s.delete(f"{BASE}/edits/{edit}")
+                  s.delete(f"{BASE}/edits/{edit}", timeout=60)
               codes = [int(c)
                        for rel in track.get("releases", []) if rel.get("status") == "completed"
                        for c in rel.get("versionCodes", [])]
@@ -69,6 +67,11 @@ jobs:
                   f.write(f"VERSION={name}\n")
 
           def publish():
+              global s
+              creds = service_account.Credentials.from_service_account_info(
+                  json.loads(os.environ["PLAY_STORE_JSON"]),
+                  scopes=["https://www.googleapis.com/auth/androidpublisher"])
+              s = AuthorizedSession(creds)
               code = production_code()
               print(f"Version en production : versionCode {code}")
               for asset in gh("api", f"repos/{REPO}/releases", "--paginate", "-q", ".[].assets[].name").split():
@@ -77,13 +80,13 @@ jobs:
                       print("Déjà sur GitHub, rien à faire.")
                       remember(m.group(1))
                       return
-              keys = check(s.get(f"{BASE}/generatedApks/{code}")).json().get("generatedApks", [])
+              keys = check(s.get(f"{BASE}/generatedApks/{code}", timeout=60)).json().get("generatedApks", [])
               apk = next((k for k in keys if "generatedUniversalApk" in k), None)
               if apk is None:
                   raise RuntimeError("APK universel pas encore disponible.")
               dl = apk["generatedUniversalApk"]["downloadId"]
               data = check(s.get(f"{BASE}/generatedApks/{code}/downloads/{dl}:download",
-                                 params={"alt": "media"}))
+                                 params={"alt": "media"}, timeout=600))
               with open("app.apk", "wb") as f:
                   f.write(data.content)
               aapt = sorted(glob.glob(os.environ["ANDROID_HOME"] + "/build-tools/*/aapt"))[-1]
@@ -106,25 +109,32 @@ jobs:
               remember(name)
               print(f"{tag} publiée")
 
-          wait = os.environ.get("ATTENDRE") == "true"
-          attempts = 20 if wait else 1
-          if wait:
+          deadline = time.time() + 330 * 60
+          if os.environ.get("ATTENDRE") == "true":
               print("Attente de 20 minutes...", flush=True)
               time.sleep(20 * 60)
-          for attempt in range(1, attempts + 1):
+          attempt = 0
+          while True:
+              attempt += 1
               try:
                   publish()
                   break
               except Exception as e:
-                  print(f"Essai {attempt}/{attempts} : {e}", flush=True)
-                  if attempt == attempts:
-                      raise
+                  detail = getattr(e, "stderr", None) or str(e)
+                  detail = " ".join(detail.split())[:500]
+                  print(f"Essai {attempt} non abouti : {detail}", flush=True)
+                  if time.time() + 6 * 60 > deadline:
+                      msg = f"APK NON publie apres {attempt} essais. Derniere erreur : {detail}"
+                      print(f"::warning title=APK non publie::{msg}")
+                      with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                          f.write(f"## APK non publié\n\n{msg}\n")
+                      break
                   time.sleep(6 * 60)
           PY
           python publish.py
 
       - name: Rendre la mise à jour obligatoire (Firestore)
-        if: ${{ inputs.obligatoire }}
+        if: ${{ inputs.obligatoire && env.VERSION != '' }}
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
