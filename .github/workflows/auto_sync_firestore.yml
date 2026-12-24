@@ -111,8 +111,8 @@ jobs:
           {
             echo "## Synchronisation Firestore terminée"
             echo
-            printf '%s\\n' '- Dépôt source : `H-DEV-243/H-BIBLE-APP`'
+            printf '%s\n' '- Dépôt source : `H-DEV-243/H-BIBLE-APP`'
             printf '%s\n' "- Tag GitHub : \`$RELEASE_TAG\`"
             printf '%s\n' "- Version écrite et relue : \`$RELEASE_VERSION\`"
-            printf '%s\\n' '- Champ : `config/branding.required_version`'
+            printf '%s\n' '- Champ : `config/branding.required_version`'
           } >> "$GITHUB_STEP_SUMMARY"
