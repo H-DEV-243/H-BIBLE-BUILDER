@@ -45,7 +45,7 @@ jobs:
       - name: Get Latest GitHub Release
         id: github
         run: |
-          # On récupère le dernier tag de release sur le BUILDER REPO
+          # On récupère le dernier tag de release sur le dépôt de l'application
           LATEST_TAG=$(gh release list --repo H-DEV-243/H-BIBLE-APP --limit 1 --json tagName --jq '.[0].tagName // empty')
           if [[ -z "$LATEST_TAG" ]]; then
             echo "::warning::Aucune release trouvée dans H-BIBLE-APP. Aucun build ne sera déclenché."
