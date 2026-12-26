@@ -1,0 +1,33 @@
+name: "Test temporaire - limite de connexion"
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit_limit.yml']
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Tester
+        run: |
+          B=https://h-group.hans-hugo-mbaya.workers.dev
+          try() { curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' -d '{"password":"faux","code":"000000"}' $B/api/mailer-session; }
+          {
+            for p in / /admin /h-bible /faq /send-mail; do echo "$p $(curl -s -o /dev/null -w '%{http_code}' $B$p)"; done
+            echo "25 essais simultanes :"
+            for i in $(seq 25); do try & done | sort | uniq -c
+            wait
+            echo "essai suivant : $(try)"
+          } > rapport.txt
+      - name: Envoyer le rapport dans le depot prive
+        env:
+          TOKEN: ${{ secrets.GH_PRIVATE_TOKEN }}
+        run: |
+          git clone -q --depth 1 "https://x-access-token:$TOKEN@github.com/H-DEV-243/H_BIBLE.git" prive
+          cd prive
+          git checkout -q -B diagnostic-rules
+          cp ../rapport.txt rapport.txt
+          git add rapport.txt
+          git -c user.name=audit -c user.email=audit@users.noreply.github.com commit -qm "test [skip ci]"
+          git push -qf origin diagnostic-rules
