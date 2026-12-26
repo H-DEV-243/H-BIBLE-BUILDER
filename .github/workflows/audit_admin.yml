@@ -1,0 +1,28 @@
+name: "Test temporaire - admin et mailer"
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit_admin.yml']
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - env:
+          TOKEN: ${{ secrets.GH_PRIVATE_TOKEN }}
+        run: |
+          B=https://h-group.hans-hugo-mbaya.workers.dev
+          post() { curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' -d '{"password":"faux","code":"000000","title":"x","body":"x"}' $B$1; }
+          {
+            echo "/admin $(curl -s -o /dev/null -w '%{http_code}' $B/admin)"
+            echo "notification sans connexion : $(post /api/admin/notification)"
+            echo "12 essais :"
+            for i in $(seq 12); do post /api/mailer-session & done | sort | uniq -c
+          } > rapport.txt
+          git clone -q --depth 1 "https://x-access-token:$TOKEN@github.com/H-DEV-243/H_BIBLE.git" prive
+          cd prive
+          git checkout -q -B diagnostic-rules
+          cp ../rapport.txt rapport.txt
+          git add rapport.txt
+          git -c user.name=audit -c user.email=audit@users.noreply.github.com commit -qm "test [skip ci]"
+          git push -qf origin diagnostic-rules
