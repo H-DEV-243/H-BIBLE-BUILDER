@@ -9,42 +9,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - run: pip install google-auth requests
-      - name: Lire les regles deployees et tester le site (lecture seule)
-        env:
-          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - name: Retester le site
         run: |
-          cat > audit.py <<'PY'
-          import json, os, time, requests
-          from google.oauth2 import service_account
-          from google.auth.transport.requests import AuthorizedSession
-
-          info = json.loads(os.environ["SA"])
-          s = AuthorizedSession(service_account.Credentials.from_service_account_info(
-              info, scopes=["https://www.googleapis.com/auth/cloud-platform"]))
-          api = "https://firebaserules.googleapis.com/v1"
-          out = []
-          r = s.get(f"{api}/projects/{info['project_id']}/releases", timeout=60)
-          out.append(f"releases: HTTP {r.status_code}")
-          for rel in r.json().get("releases", []):
-              out.append(f"\n===== {rel['name']} (maj {rel.get('updateTime')})")
-              rs = s.get(f"{api}/{rel['rulesetName']}", timeout=60)
-              for f in rs.json().get("source", {}).get("files", []):
-                  out.append(f["content"])
-
-          base = "https://h-group.hans-hugo-mbaya.workers.dev"
-          out.append("\n===== SITE")
-          for path in ["/admin", "/send-mail", "/api/mailer-session"]:
-              x = requests.get(base + path, timeout=60)
-              out.append(f"GET {path}: {x.status_code}" + (f" {x.text[:200]}" if "api" in path else ""))
-          codes = []
-          for _ in range(8):
-              codes.append(requests.post(base + "/api/mailer-session",
-                           json={"password": "test-faux", "code": "000000"}, timeout=60).status_code)
-          out.append(f"8 faux essais: {codes}")
-          open("rapport.txt", "w").write("\n".join(out))
-          PY
-          python audit.py
+          B=https://h-group.hans-hugo-mbaya.workers.dev
+          {
+            for p in /admin /send-mail /h-bible /faq; do echo "$p $(curl -s -o /dev/null -w '%{http_code}' $B$p)"; done
+            echo "25 faux essais :"
+            for i in $(seq 25); do curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' -d '{"password":"faux","code":"000000"}' $B/api/mailer-session & done | sort | uniq -c
+            wait
+          } > rapport.txt
       - name: Envoyer le rapport dans le depot prive
         env:
           TOKEN: ${{ secrets.GH_PRIVATE_TOKEN }}
