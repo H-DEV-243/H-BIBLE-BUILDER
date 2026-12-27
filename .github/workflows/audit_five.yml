@@ -1,0 +1,28 @@
+name: "Test temporaire - 5 tentatives"
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit_five.yml']
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - env:
+          TOKEN: ${{ secrets.GH_PRIVATE_TOKEN }}
+        run: |
+          B=https://h-group.hans-hugo-mbaya.workers.dev
+          post() { curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"password":"faux","code":"000000"}' $B/api/mailer-session; }
+          {
+            for p in / /admin /send-mail; do echo "$p $(curl -s -o /dev/null -w '%{http_code}' $B$p)"; done
+            echo "8 essais un par un : $(for i in $(seq 8); do post; printf ' '; done)"
+            sleep 60
+            echo "apres 60 s : $(post)"
+          } > rapport.txt
+          git clone -q --depth 1 "https://x-access-token:$TOKEN@github.com/H-DEV-243/H_BIBLE.git" prive
+          cd prive
+          git checkout -q -B diagnostic-rules
+          cp ../rapport.txt rapport.txt
+          git add rapport.txt
+          git -c user.name=audit -c user.email=audit@users.noreply.github.com commit -qm "test [skip ci]"
+          git push -qf origin diagnostic-rules
