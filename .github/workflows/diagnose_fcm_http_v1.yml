@@ -1,0 +1,217 @@
+name: "[08] FIREBASE — Diagnostic FCM HTTP v1"
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/diagnose_fcm_http_v1.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    name: Vérifier OAuth, IAM, FCM et les tokens Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Installer les dépendances de diagnostic
+        run: python -m pip install --disable-pip-version-check google-auth requests
+
+      - name: Vérifier Firebase et FCM sans envoyer de notification
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          python <<'PY'
+          import json
+          import os
+          import sys
+          from collections import Counter
+          from urllib.parse import quote
+
+          import requests
+          from google.auth.transport.requests import Request
+          from google.oauth2 import service_account
+
+          def stop(message):
+              print(f"::error::{message}")
+              sys.exit(1)
+
+          raw = os.environ.get("FIREBASE_SERVICE_ACCOUNT", "")
+          if not raw:
+              stop("Le secret FIREBASE_SERVICE_ACCOUNT est absent ou vide.")
+
+          try:
+              info = json.loads(raw)
+          except Exception:
+              stop("FIREBASE_SERVICE_ACCOUNT n'est pas un JSON valide.")
+
+          required = ("project_id", "client_email", "private_key", "token_uri")
+          missing = [key for key in required if not info.get(key)]
+          if missing:
+              stop("Champs manquants dans le compte de service : " + ", ".join(missing))
+
+          project_id = info["project_id"]
+          client_email = info["client_email"]
+          print("=== IDENTITÉ DU COMPTE DE SERVICE ===")
+          print(f"Project ID : {project_id}")
+          print(f"Client email : {client_email}")
+          print("Clé privée : présente (valeur masquée)")
+
+          scopes = [
+              "https://www.googleapis.com/auth/datastore",
+              "https://www.googleapis.com/auth/firebase.messaging",
+          ]
+          try:
+              credentials = service_account.Credentials.from_service_account_info(
+                  info, scopes=scopes
+              )
+              credentials.refresh(Request())
+          except Exception as exc:
+              stop(f"Échec OAuth 2.0 / signature JWT : {type(exc).__name__}: {exc}")
+
+          if not credentials.token:
+              stop("OAuth n'a retourné aucun access token.")
+          print("OAuth 2.0 : OK, access token obtenu.")
+          print("Scope demandé : datastore + firebase.messaging")
+
+          headers = {"Authorization": f"Bearer {credentials.token}"}
+          firestore_url = (
+              f"https://firestore.googleapis.com/v1/projects/{quote(project_id, safe='')}"
+              "/databases/config/documents/users"
+          )
+          docs = []
+          page_token = None
+          print("\n=== ACCÈS FIRESTORE (LECTURE SEULE) ===")
+          while True:
+              params = {"pageSize": 1000}
+              if page_token:
+                  params["pageToken"] = page_token
+              try:
+                  response = requests.get(
+                      firestore_url, headers=headers, params=params, timeout=30
+                  )
+              except requests.RequestException as exc:
+                  stop(f"Erreur réseau pendant la lecture Firestore : {type(exc).__name__}")
+              if response.status_code != 200:
+                  try:
+                      err = response.json().get("error", {})
+                      detail = err.get("status", f"HTTP {response.status_code}")
+                  except Exception:
+                      detail = f"HTTP {response.status_code}"
+                  stop(f"Lecture Firestore refusée : {detail}")
+              body = response.json()
+              docs.extend(body.get("documents", []))
+              page_token = body.get("nextPageToken")
+              if not page_token:
+                  break
+
+          tokens = []
+          platform_counts = Counter()
+          missing_tokens = 0
+          for doc in docs:
+              fields = doc.get("fields", {})
+              token = fields.get("fcmToken", {}).get("stringValue", "").strip()
+              platform = fields.get("platform", {}).get("stringValue", "unknown").strip().lower()
+              platform_counts[platform or "unknown"] += 1
+              if token:
+                  tokens.append((platform or "unknown", token))
+              else:
+                  missing_tokens += 1
+
+          all_tokens = [token for _, token in tokens]
+          android_tokens = list(dict.fromkeys(
+              token for platform, token in tokens if platform == "android"
+          ))
+          web_tokens = list(dict.fromkeys(
+              token for platform, token in tokens if platform == "web"
+          ))
+          duplicates = len(all_tokens) - len(set(all_tokens))
+
+          print(f"Documents users lus : {len(docs)}")
+          print(f"Documents sans fcmToken : {missing_tokens}")
+          print(f"Répartition platform : {dict(platform_counts)}")
+          print(f"Tokens Android distincts : {len(android_tokens)}")
+          print(f"Tokens Web distincts : {len(web_tokens)}")
+          print(f"Tokens distincts toutes plateformes : {len(set(all_tokens))}")
+          print(f"Doublons de tokens entre documents : {duplicates}")
+
+          if not android_tokens:
+              stop("Aucun token Android trouvé : impossible de valider le endpoint FCM avec une cible Android.")
+
+          print("\n=== VALIDATION FCM HTTP v1 (AUCUNE LIVRAISON) ===")
+          print("Envoi API avec validate_only=true : le message est validé, jamais livré.")
+          fcm_url = (
+              f"https://fcm.googleapis.com/v1/projects/{quote(project_id, safe='')}/messages:send"
+          )
+          fcm_headers = {
+              **headers,
+              "Content-Type": "application/json; charset=UTF-8",
+          }
+          test_results = []
+          accepted = False
+          for index, token in enumerate(android_tokens[:5], start=1):
+              payload = {
+                  "validate_only": True,
+                  "message": {
+                      "token": token,
+                      "notification": {
+                          "title": "H-BIBLE diagnostic",
+                          "body": "Validation technique uniquement",
+                      },
+                      "data": {"diagnostic": "true"},
+                  },
+              }
+              try:
+                  response = requests.post(
+                      fcm_url, headers=fcm_headers, json=payload, timeout=30
+                  )
+              except requests.RequestException as exc:
+                  stop(f"Erreur réseau vers FCM : {type(exc).__name__}")
+
+              try:
+                  result = response.json()
+              except Exception:
+                  result = {}
+
+              if response.status_code == 200:
+                  print(f"Token Android échantillon {index} : accepté par FCM en validation seule (HTTP 200).")
+                  accepted = True
+                  break
+
+              error = result.get("error", {})
+              status = error.get("status", f"HTTP_{response.status_code}")
+              details = error.get("details", [])
+              fcm_code = next(
+                  (item.get("errorCode") for item in details
+                   if isinstance(item, dict) and item.get("errorCode")),
+                  None,
+              )
+              print(
+                  f"Token Android échantillon {index} : HTTP {response.status_code}, "
+                  f"status={status}, fcmCode={fcm_code or 'non fourni'}"
+              )
+              test_results.append((response.status_code, status, fcm_code))
+
+              if response.status_code in (401, 403) or status in (
+                  "SERVICE_DISABLED", "PERMISSION_DENIED", "UNAUTHENTICATED"
+              ):
+                  message = error.get("message", "")
+                  if token:
+                      message = message.replace(token, "[TOKEN MASQUÉ]")
+                  print(f"Détail Google : {message[:500]}")
+                  stop(
+                      "FCM HTTP v1 a refusé la requête. Examiner le status, le code FCM "
+                      "et le détail Google ci-dessus."
+                  )
+
+          if not accepted:
+              print("Aucun des cinq premiers tokens Android n'a été accepté en validation seule.")
+              print("Cela peut indiquer des tokens expirés/invalides ; le droit IAM et l'API ne sont pas confirmés.")
+              sys.exit(2)
+
+          print("\nRÉSULTAT : OAuth OK, Firestore accessible, et FCM HTTP v1 accepte une requête Android en validate_only.")
+          print("Aucune notification n'a été envoyée. Aucune donnée Firestore n'a été modifiée.")
+          PY
