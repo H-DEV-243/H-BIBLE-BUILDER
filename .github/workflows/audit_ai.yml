@@ -1,0 +1,27 @@
+name: "Test temporaire - limite ATHINA"
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit_ai.yml']
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - env:
+          TOKEN: ${{ secrets.GH_PRIVATE_TOKEN }}
+        run: |
+          B=https://h-group.hans-hugo-mbaya.workers.dev
+          {
+            echo "accueil $(curl -s -o /dev/null -w '%{http_code}' $B/)"
+            echo "reponse : $(curl -s -m 60 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"question":"Bonjour"}' $B/api/assistant)"
+            echo "14 demandes invalides d'affilee (sans appel IA) :"
+            for i in $(seq 14); do curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' -d '{}' $B/api/assistant; done | uniq -c
+          } > rapport.txt
+          git clone -q --depth 1 "https://x-access-token:$TOKEN@github.com/H-DEV-243/H_BIBLE.git" prive
+          cd prive
+          git checkout -q -B diagnostic-rules
+          cp ../rapport.txt rapport.txt
+          git add rapport.txt
+          git -c user.name=audit -c user.email=audit@users.noreply.github.com commit -qm "test [skip ci]"
+          git push -qf origin diagnostic-rules
