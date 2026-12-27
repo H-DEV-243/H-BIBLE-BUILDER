@@ -20,8 +20,8 @@
 
 ### 2026-12-27 13:53 WAT — GPT-6 — fix
 - **Demande de Hans** : vérifier depuis H-BIBLE-BUILDER la configuration Firebase et les autorisations nécessaires à l'envoi FCM HTTP v1.
-- **Fait** : ajout du workflow ponctuel `diagnose_fcm_http_v1.yml`. Il valide le JSON du secret `FIREBASE_SERVICE_ACCOUNT`, obtient un jeton OAuth 2.0 avec les scopes Firestore et FCM, lit les documents `config/users`, classe les tokens par plateforme et effectue une requête FCM `validate_only=true` sur un token Android. Mise à jour du catalogue des workflows.
+- **Fait** : ajout du workflow ponctuel `diagnose_fcm_http_v1.yml`. Il valide le JSON du secret `FIREBASE_SERVICE_ACCOUNT`, obtient un jeton OAuth 2.0, lit les documents `config/users`, classe les tokens par plateforme et teste FCM avec `validate_only=true`. Une seconde étape reproduit exactement la signature JWT WebCrypto de la route d'administration avant de valider un token Android. Mise à jour du catalogue des workflows.
 - **Pourquoi** : isoler les problèmes de compte de service, OAuth, accès Firestore, API FCM, permission IAM `cloudmessaging.messages.create` et tokens Android sans livrer de notification.
 - **Fichiers** : `.github/workflows/diagnose_fcm_http_v1.yml`, `docs/WORKFLOWS.md`, `docs/ai/AI_CHANGELOG.md`.
-- **Vérifié** : workflow déclenché automatiquement par le push de son fichier ; aucun build Android, déploiement ou publication Play Store déclenché. Résultats à lire dans l'exécution Actions.
+- **Vérifié** : première exécution réussie : OAuth Google Auth, accès Firestore, et validation FCM HTTP v1 HTTP 200 sur un token Android (après un premier token UNREGISTERED). Seconde vérification du JWT WebCrypto exact ajoutée et relancée ; résultat à confirmer. Aucun build Android, déploiement ou publication Play Store déclenché.
 - **À savoir / suite** : la requête FCM utilise `validate_only=true` et ne livre aucun message. Les tokens et clés privées ne sont jamais écrits dans les logs.

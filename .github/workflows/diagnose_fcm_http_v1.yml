@@ -215,3 +215,137 @@ jobs:
           print("\nRÉSULTAT : OAuth OK, Firestore accessible, et FCM HTTP v1 accepte une requête Android en validate_only.")
           print("Aucune notification n'a été envoyée. Aucune donnée Firestore n'a été modifiée.")
           PY
+
+      - name: Tester le JWT WebCrypto exact de la route d'administration
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          node <<'NODE'
+          const { webcrypto } = require("node:crypto");
+
+          const b64url = (value) =>
+            btoa(typeof value === "string" ? value : String.fromCharCode(...value))
+              .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+
+          async function main() {
+            const account = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT || "{}");
+            if (!account.project_id || !account.client_email || !account.private_key) {
+              throw new Error("Compte de service absent ou incomplet.");
+            }
+
+            const now = Math.floor(Date.now() / 1000);
+            const header = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+            const claims = b64url(JSON.stringify({
+              iss: account.client_email,
+              scope: [
+                "https://www.googleapis.com/auth/datastore",
+                "https://www.googleapis.com/auth/firebase.messaging",
+              ].join(" "),
+              aud: "https://oauth2.googleapis.com/token",
+              iat: now,
+              exp: now + 3600,
+            }));
+            const unsigned = header + "." + claims;
+            const pem = account.private_key
+              .split("\n")
+              .filter((line) => !line.startsWith("-----"))
+              .join("")
+              .replaceAll("\r", "");
+            const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
+            const key = await webcrypto.subtle.importKey(
+              "pkcs8", der,
+              { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+              false, ["sign"]
+            );
+            const signature = new Uint8Array(await webcrypto.subtle.sign(
+              "RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned)
+            ));
+
+            const oauth = await fetch("https://oauth2.googleapis.com/token", {
+              method: "POST",
+              headers: { "Content-Type": "application/x-www-form-urlencoded" },
+              body: new URLSearchParams({
+                grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                assertion: unsigned + "." + b64url(signature),
+              }),
+            });
+            const oauthBody = await oauth.json();
+            if (!oauth.ok || !oauthBody.access_token) {
+              throw new Error(
+                "JWT WebCrypto refusé par OAuth : HTTP " + oauth.status +
+                ", erreur=" + (oauthBody.error || "inconnue")
+              );
+            }
+            console.log("JWT WebCrypto identique à la route : OAuth accepté.");
+
+            const auth = { Authorization: "Bearer " + oauthBody.access_token };
+            const base = "https://firestore.googleapis.com/v1/projects/" +
+              encodeURIComponent(account.project_id) +
+              "/databases/config/documents/users";
+            let pageToken = "";
+            const androidTokens = [];
+            do {
+              const url = new URL(base);
+              url.searchParams.set("pageSize", "1000");
+              if (pageToken) url.searchParams.set("pageToken", pageToken);
+              const response = await fetch(url, { headers: auth });
+              const body = await response.json();
+              if (!response.ok) {
+                throw new Error("Lecture Firestore via JWT WebCrypto refusée : HTTP " + response.status);
+              }
+              for (const doc of body.documents || []) {
+                const fields = doc.fields || {};
+                const platform = (fields.platform?.stringValue || "").toLowerCase();
+                const token = (fields.fcmToken?.stringValue || "").trim();
+                if (platform === "android" && token) androidTokens.push(token);
+              }
+              pageToken = body.nextPageToken || "";
+            } while (pageToken);
+
+            const uniqueTokens = [...new Set(androidTokens)];
+            if (!uniqueTokens.length) {
+              throw new Error("Aucun token Android disponible pour tester le JWT WebCrypto.");
+            }
+
+            const endpoint = "https://fcm.googleapis.com/v1/projects/" +
+              encodeURIComponent(account.project_id) + "/messages:send";
+            for (let i = 0; i < Math.min(5, uniqueTokens.length); i++) {
+              const response = await fetch(endpoint, {
+                method: "POST",
+                headers: { ...auth, "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  validate_only: true,
+                  message: {
+                    token: uniqueTokens[i],
+                    notification: {
+                      title: "H-BIBLE diagnostic",
+                      body: "Validation technique uniquement",
+                    },
+                    data: { diagnostic: "true" },
+                  },
+                }),
+              });
+              const body = await response.json().catch(() => ({}));
+              if (response.ok) {
+                console.log("FCM HTTP v1 via JWT WebCrypto : HTTP 200 en validate_only.");
+                console.log("Conclusion : le mécanisme JWT de la route Cloudflare est accepté par OAuth et FCM.");
+                return;
+              }
+              const status = body.error?.status || "HTTP_" + response.status;
+              const details = body.error?.details || [];
+              const fcmCode = details.find((item) => item.errorCode)?.errorCode || "non fourni";
+              console.log("Échantillon Android " + (i + 1) + " : HTTP " +
+                response.status + ", status=" + status + ", fcmCode=" + fcmCode);
+              if ([401, 403].includes(response.status) ||
+                  ["UNAUTHENTICATED", "PERMISSION_DENIED", "SERVICE_DISABLED"].includes(status)) {
+                throw new Error("FCM a refusé le JWT WebCrypto : " + status);
+              }
+            }
+            throw new Error("Aucun des cinq premiers tokens Android n'a été accepté en validation seule.");
+          }
+
+          main().catch((error) => {
+            console.error("Échec du test JWT WebCrypto :", error.message);
+            process.exit(1);
+          });
+          NODE
