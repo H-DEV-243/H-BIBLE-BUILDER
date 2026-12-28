@@ -1,0 +1,48 @@
+name: "[07] PLAY STORE — Inviter à mettre à jour"
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "🧪 Simulation (affiche la cible sans rien envoyer)"
+        type: boolean
+        default: true
+      confirm:
+        description: "🔐 Pour envoyer réellement, tape INVITER (la version doit déjà être visible sur le Play Store)"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-store-release
+  cancel-in-progress: false
+
+jobs:
+  inviter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Installer les outils Google Play
+        run: pip install --quiet google-api-python-client google-auth
+
+      - name: Vérifier la confirmation
+        if: ${{ !inputs.dry_run }}
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          [ "$CONFIRM" = "INVITER" ] || { echo "::error::Tape exactement INVITER."; exit 1; }
+
+      - name: Inviter les anciennes versions
+        env:
+          PACKAGE_NAME: com.h.h_bible
+          PLAY_STORE_JSON: ${{ secrets.PLAY_STORE_JSON }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: python scripts/app_recovery.py
