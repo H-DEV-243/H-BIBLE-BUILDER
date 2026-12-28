@@ -60,7 +60,7 @@ if DRY_RUN:
 body = {
     "remoteInAppUpdate": {"isRemoteInAppUpdateRequested": True},
     "targeting": {
-        "allUsers": {},
+        "allUsers": {"isAllUsersRequested": True},
         "versionRange": {
             "versionCodeStart": "1",
             "versionCodeEnd": str(latest - 1),
