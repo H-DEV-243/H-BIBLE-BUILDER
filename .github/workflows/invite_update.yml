@@ -7,6 +7,10 @@ on:
         description: "🧪 Simulation (affiche la cible sans rien envoyer)"
         type: boolean
         default: true
+      cancel_existing:
+        description: "🗑️ Annuler les invitations déjà en cours avant de relancer"
+        type: boolean
+        default: false
       confirm:
         description: "🔐 Pour envoyer réellement, tape INVITER (la version doit déjà être visible sur le Play Store)"
         type: string
@@ -45,4 +49,5 @@ jobs:
           PACKAGE_NAME: com.h.h_bible
           PLAY_STORE_JSON: ${{ secrets.PLAY_STORE_JSON }}
           DRY_RUN: ${{ inputs.dry_run }}
+          CANCEL_EXISTING: ${{ inputs.cancel_existing }}
         run: python scripts/app_recovery.py
