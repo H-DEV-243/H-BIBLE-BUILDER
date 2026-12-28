@@ -26,7 +26,7 @@ creds = service_account.Credentials.from_service_account_info(
 )
 service = build("androidpublisher", "v3", credentials=creds, cache_discovery=False)
 
-# 1. Récupérer le dernier versionCode en production (100 %)
+# 1. Dernier versionCode publié à 100 % en production
 edits = service.edits()
 edit_id = None
 try:
@@ -61,34 +61,42 @@ print(f"Dernière version : {latest}. Cible : versions 1 à {latest - 1}.")
 
 recovery = service.apprecovery()
 
-# 2. Lister (et éventuellement annuler) les actions en cours
+# 2. Scanner les actions existantes (sur latest et sur les versions de la plage)
 if CANCEL_EXISTING:
-    try:
-        resp = recovery.list(packageName=PACKAGE, versionCode=latest).execute()
-        actions = resp.get("recoveryActions", [])
-        active = [
-            a for a in actions
-            if a.get("status") in {
-                "RECOVERY_STATUS_ACTIVE",
-                "RECOVERY_STATUS_DRAFT",
-                "RECOVERY_STATUS_GENERATION_IN_PROGRESS",
-            }
-        ]
-        if not active:
-            print("Aucune action de récupération active à annuler.")
-        for action in active:
-            rec_id = action.get("id")
-            status = action.get("status")
+    found_actions = {}
+    candidate_versions = sorted({latest, latest - 1, 1})
+    for vc in candidate_versions:
+        try:
+            resp = recovery.list(packageName=PACKAGE, versionCode=vc).execute()
+            for action in resp.get("recoveryActions", []):
+                rec_id = (
+                    action.get("appRecoveryId")
+                    or action.get("id")
+                    or action.get("name", "").split("/")[-1]
+                )
+                if rec_id:
+                    found_actions[str(rec_id)] = action
+        except HttpError as err:
+            print(f"List versionCode={vc} ignoré : {err}")
+
+    if not found_actions:
+        print("Aucune action retournée par appRecoveries.list.")
+    else:
+        for rec_id, action in found_actions.items():
+            status = str(action.get("status", "")).upper()
+            print(f"Action trouvée : id={rec_id}, status={status}")
+            if "CANCEL" in status or "COMPLETE" in status or "DONE" in status:
+                continue
             if DRY_RUN:
-                print(f"[Simulation] Annulerait l'action {rec_id} ({status}).")
+                print(f"[Simulation] Annulerait l'action {rec_id}.")
             else:
-                print(f"Annulation de l'action {rec_id} ({status})...")
-                recovery.cancel(
-                    packageName=PACKAGE, appRecoveryId=rec_id, body={}
-                ).execute()
-                print(f"Action {rec_id} annulée.")
-    except HttpError as err:
-        print(f"Avertissement lors de la vérification/annulation : {err}")
+                try:
+                    recovery.cancel(
+                        packageName=PACKAGE, appRecoveryId=rec_id, body={}
+                    ).execute()
+                    print(f"Action {rec_id} annulée.")
+                except HttpError as err:
+                    print(f"Échec annulation {rec_id} : {err}")
 
 if DRY_RUN:
     print("Simulation : rien n'a été envoyé.")
@@ -108,7 +116,7 @@ body = {
 
 try:
     draft = recovery.create(packageName=PACKAGE, body=body).execute()
-    recovery_id = draft["appRecoveryId"]
+    recovery_id = draft.get("appRecoveryId") or draft.get("id")
     recovery.deploy(packageName=PACKAGE, appRecoveryId=recovery_id, body={}).execute()
 except HttpError as err:
     sys.exit(f"Erreur App Recovery API : {err}")
