@@ -1,0 +1,57 @@
+name: "[08] FIREBASE — Envoyer le message aux utilisateurs"
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - announcement.json
+      - .github/workflows/sync_announcement.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firestore-announcement
+  cancel-in-progress: false
+
+jobs:
+  envoyer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Installer Firebase Admin
+        run: npm install --no-save --no-package-lock firebase-admin
+
+      - name: Écrire config/branding.announcement
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          node <<'NODE'
+          const fs = require("fs");
+          const { initializeApp, cert } = require("firebase-admin/app");
+          const { getFirestore } = require("firebase-admin/firestore");
+
+          async function main() {
+            const a = JSON.parse(fs.readFileSync("announcement.json", "utf8"));
+            if (typeof a.active !== "boolean") throw new Error("active doit être true ou false.");
+            if (!Number.isInteger(a.max_ignores) || a.max_ignores < 1) throw new Error("max_ignores doit être un entier positif.");
+            if (a.active && !String(a.message || "").trim()) throw new Error("Le message est vide.");
+
+            initializeApp({ credential: cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
+            const ref = getFirestore("config").collection("config").doc("branding");
+            await ref.update({ announcement: a });
+            console.log("Enregistré :", (await ref.get()).data().announcement);
+          }
+
+          main().catch((error) => {
+            console.error(error);
+            process.exit(1);
+          });
+          NODE
