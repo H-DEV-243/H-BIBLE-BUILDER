@@ -1,4 +1,4 @@
-name: "[07] PLAY STORE — Inviter à mettre à jour"
+name: "[10] PLAY STORE — Inviter à mettre à jour"
 
 on:
   workflow_dispatch:

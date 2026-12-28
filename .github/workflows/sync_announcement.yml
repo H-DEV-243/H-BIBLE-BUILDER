@@ -1,11 +1,10 @@
-name: "[08] FIREBASE — Envoyer le message aux utilisateurs"
+name: "[11] FIREBASE — Envoyer le message aux utilisateurs"
 
 on:
   push:
     branches: [main]
     paths:
       - announcement.json
-      - .github/workflows/sync_announcement.yml
   workflow_dispatch:
 
 permissions:
