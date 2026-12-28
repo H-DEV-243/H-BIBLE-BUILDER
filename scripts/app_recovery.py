@@ -15,6 +15,12 @@ CANCEL_EXISTING = os.environ.get("CANCEL_EXISTING", "false").strip().lower() in 
     "true",
     "yes",
 }
+RECOVERY_ID_INPUT = os.environ.get("RECOVERY_ID", "").strip()
+
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
 
 raw_json = os.environ.get("PLAY_STORE_JSON", "").strip()
 if not raw_json:
@@ -25,8 +31,22 @@ creds = service_account.Credentials.from_service_account_info(
     scopes=["https://www.googleapis.com/auth/androidpublisher"],
 )
 service = build("androidpublisher", "v3", credentials=creds, cache_discovery=False)
+recovery = service.apprecovery()
 
-# 1. Dernier versionCode publié à 100 % en production
+# 1. Annulation directe si un ID est fourni (évite le quota de list)
+if CANCEL_EXISTING and RECOVERY_ID_INPUT:
+    if DRY_RUN:
+        log(f"[Simulation] Annulerait l'action {RECOVERY_ID_INPUT}.")
+    else:
+        try:
+            recovery.cancel(
+                packageName=PACKAGE, appRecoveryId=RECOVERY_ID_INPUT, body={}
+            ).execute()
+            log(f"Action {RECOVERY_ID_INPUT} annulée.")
+        except HttpError as err:
+            sys.exit(f"Échec annulation {RECOVERY_ID_INPUT} : {err}")
+
+# 2. Dernier versionCode publié à 100 % en production
 edits = service.edits()
 edit_id = None
 try:
@@ -56,53 +76,41 @@ latest = max(codes)
 if latest <= 1:
     sys.exit("Aucune version plus ancienne à cibler.")
 
-print(f"Versions production (completed) : {codes}")
-print(f"Dernière version : {latest}. Cible : versions 1 à {latest - 1}.")
+log(f"Versions production (completed) : {codes}")
+log(f"Dernière version : {latest}. Cible : versions 1 à {latest - 1}.")
 
-recovery = service.apprecovery()
-
-# 2. Scanner les actions existantes (sur latest et sur les versions de la plage)
-if CANCEL_EXISTING:
-    found_actions = {}
-    candidate_versions = sorted({latest, latest - 1, 1})
-    for vc in candidate_versions:
-        try:
-            resp = recovery.list(packageName=PACKAGE, versionCode=vc).execute()
-            for action in resp.get("recoveryActions", []):
-                rec_id = (
-                    action.get("appRecoveryId")
-                    or action.get("id")
-                    or action.get("name", "").split("/")[-1]
-                )
-                if rec_id:
-                    found_actions[str(rec_id)] = action
-        except HttpError as err:
-            print(f"List versionCode={vc} ignoré : {err}")
-
-    if not found_actions:
-        print("Aucune action retournée par appRecoveries.list.")
-    else:
-        for rec_id, action in found_actions.items():
+# 3. Un seul appel list max si demandé sans ID (pour ménager le quota)
+if CANCEL_EXISTING and not RECOVERY_ID_INPUT:
+    try:
+        resp = recovery.list(packageName=PACKAGE, versionCode=latest).execute()
+        actions = resp.get("recoveryActions", [])
+        if not actions:
+            log("Aucune action retournée par appRecoveries.list.")
+        for action in actions:
+            rec_id = (
+                action.get("appRecoveryId")
+                or action.get("id")
+                or action.get("name", "").split("/")[-1]
+            )
             status = str(action.get("status", "")).upper()
-            print(f"Action trouvée : id={rec_id}, status={status}")
-            if "CANCEL" in status or "COMPLETE" in status or "DONE" in status:
+            log(f"Action trouvée : id={rec_id}, status={status}")
+            if not rec_id or any(k in status for k in ("CANCEL", "COMPLETE", "DONE")):
                 continue
             if DRY_RUN:
-                print(f"[Simulation] Annulerait l'action {rec_id}.")
+                log(f"[Simulation] Annulerait l'action {rec_id}.")
             else:
-                try:
-                    recovery.cancel(
-                        packageName=PACKAGE, appRecoveryId=rec_id, body={}
-                    ).execute()
-                    print(f"Action {rec_id} annulée.")
-                except HttpError as err:
-                    print(f"Échec annulation {rec_id} : {err}")
+                recovery.cancel(
+                    packageName=PACKAGE, appRecoveryId=str(rec_id), body={}
+                ).execute()
+                log(f"Action {rec_id} annulée.")
+    except HttpError as err:
+        log(f"List ignoré (quota/API) : {err}")
 
 if DRY_RUN:
-    print("Simulation : rien n'a été envoyé.")
+    log("Simulation : rien n'a été envoyé.")
     sys.exit(0)
 
-# 3. Créer et déployer la nouvelle invitation
+# 4. Créer et déployer la nouvelle invitation
 body = {
     "remoteInAppUpdate": {"isRemoteInAppUpdateRequested": True},
     "targeting": {
@@ -121,4 +129,4 @@ try:
 except HttpError as err:
     sys.exit(f"Erreur App Recovery API : {err}")
 
-print(f"Invitation déployée (action {recovery_id}).")
+log(f"Invitation déployée (action {recovery_id}).")
