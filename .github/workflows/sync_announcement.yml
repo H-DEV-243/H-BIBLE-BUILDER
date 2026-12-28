@@ -1,11 +1,30 @@
 name: "[11] FIREBASE — Envoyer le message aux utilisateurs"
 
+run-name: "Message · ${{ inputs.action }} · ${{ inputs.title }}"
+
 on:
-  push:
-    branches: [main]
-    paths:
-      - announcement.json
   workflow_dispatch:
+    inputs:
+      action:
+        description: "🎯 Que faire ?"
+        type: choice
+        default: "Envoyer le message"
+        options:
+          - "Envoyer le message"
+          - "Éteindre le message"
+      title:
+        description: "🏷️ Titre (facultatif)"
+        type: string
+        required: false
+      message:
+        description: "💬 Message (les liens auront un bouton ; \\n pour aller à la ligne)"
+        type: string
+        required: false
+      max_ignores:
+        description: "🔁 Priorité : nombre de « Ignorer » avant qu'il disparaisse"
+        type: choice
+        default: '1'
+        options: ['1', '2', '3', '5', '10']
 
 permissions:
   contents: read
@@ -19,8 +38,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
@@ -31,21 +48,37 @@ jobs:
       - name: Écrire config/branding.announcement
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          ACTION: ${{ inputs.action }}
+          TITLE: ${{ inputs.title }}
+          MESSAGE: ${{ inputs.message }}
+          MAX_IGNORES: ${{ inputs.max_ignores }}
         run: |
           node <<'NODE'
-          const fs = require("fs");
           const { initializeApp, cert } = require("firebase-admin/app");
           const { getFirestore } = require("firebase-admin/firestore");
 
           async function main() {
-            const a = JSON.parse(fs.readFileSync("announcement.json", "utf8"));
-            if (typeof a.active !== "boolean") throw new Error("active doit être true ou false.");
-            if (!Number.isInteger(a.max_ignores) || a.max_ignores < 1) throw new Error("max_ignores doit être un entier positif.");
-            if (a.active && !String(a.message || "").trim()) throw new Error("Le message est vide.");
+            const env = process.env;
+            const off = env.ACTION === "Éteindre le message";
+            const message = (env.MESSAGE || "").trim();
+            if (!off && !message) throw new Error("Écris un message avant d'envoyer.");
 
-            initializeApp({ credential: cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
+            initializeApp({ credential: cert(JSON.parse(env.FIREBASE_SERVICE_ACCOUNT)) });
             const ref = getFirestore("config").collection("config").doc("branding");
-            await ref.update({ announcement: a });
+
+            if (off) {
+              await ref.update({ "announcement.active": false });
+            } else {
+              await ref.update({
+                announcement: {
+                  active: true,
+                  id: Date.now(),
+                  title: (env.TITLE || "").trim(),
+                  message,
+                  max_ignores: Number(env.MAX_IGNORES),
+                },
+              });
+            }
             console.log("Enregistré :", (await ref.get()).data().announcement);
           }
 
