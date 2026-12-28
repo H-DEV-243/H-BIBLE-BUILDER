@@ -10,6 +10,11 @@ from googleapiclient.errors import HttpError
 
 PACKAGE = os.environ["PACKAGE_NAME"]
 DRY_RUN = os.environ.get("DRY_RUN", "true").strip().lower() in {"1", "true", "yes"}
+CANCEL_EXISTING = os.environ.get("CANCEL_EXISTING", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
 
 raw_json = os.environ.get("PLAY_STORE_JSON", "").strip()
 if not raw_json:
@@ -21,6 +26,7 @@ creds = service_account.Credentials.from_service_account_info(
 )
 service = build("androidpublisher", "v3", credentials=creds, cache_discovery=False)
 
+# 1. Récupérer le dernier versionCode en production (100 %)
 edits = service.edits()
 edit_id = None
 try:
@@ -53,10 +59,42 @@ if latest <= 1:
 print(f"Versions production (completed) : {codes}")
 print(f"Dernière version : {latest}. Cible : versions 1 à {latest - 1}.")
 
+recovery = service.apprecovery()
+
+# 2. Lister (et éventuellement annuler) les actions en cours
+if CANCEL_EXISTING:
+    try:
+        resp = recovery.list(packageName=PACKAGE, versionCode=latest).execute()
+        actions = resp.get("recoveryActions", [])
+        active = [
+            a for a in actions
+            if a.get("status") in {
+                "RECOVERY_STATUS_ACTIVE",
+                "RECOVERY_STATUS_DRAFT",
+                "RECOVERY_STATUS_GENERATION_IN_PROGRESS",
+            }
+        ]
+        if not active:
+            print("Aucune action de récupération active à annuler.")
+        for action in active:
+            rec_id = action.get("id")
+            status = action.get("status")
+            if DRY_RUN:
+                print(f"[Simulation] Annulerait l'action {rec_id} ({status}).")
+            else:
+                print(f"Annulation de l'action {rec_id} ({status})...")
+                recovery.cancel(
+                    packageName=PACKAGE, appRecoveryId=rec_id, body={}
+                ).execute()
+                print(f"Action {rec_id} annulée.")
+    except HttpError as err:
+        print(f"Avertissement lors de la vérification/annulation : {err}")
+
 if DRY_RUN:
     print("Simulation : rien n'a été envoyé.")
     sys.exit(0)
 
+# 3. Créer et déployer la nouvelle invitation
 body = {
     "remoteInAppUpdate": {"isRemoteInAppUpdateRequested": True},
     "targeting": {
@@ -69,7 +107,6 @@ body = {
 }
 
 try:
-    recovery = service.apprecovery()
     draft = recovery.create(packageName=PACKAGE, body=body).execute()
     recovery_id = draft["appRecoveryId"]
     recovery.deploy(packageName=PACKAGE, appRecoveryId=recovery_id, body={}).execute()
