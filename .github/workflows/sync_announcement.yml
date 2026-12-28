@@ -17,7 +17,23 @@ on:
         type: string
         required: false
       message:
-        description: "💬 Message (les liens auront un bouton ; \\n pour aller à la ligne)"
+        description: "💬 Message (ses liens seront en gras et cliquables ; \\n = à la ligne)"
+        type: string
+        required: false
+      button1_url:
+        description: "🔗 Bouton 1 : lien (vide = pas de bouton)"
+        type: string
+        required: false
+      button1_label:
+        description: "🔤 Bouton 1 : texte (facultatif)"
+        type: string
+        required: false
+      button2_url:
+        description: "🔗 Bouton 2 : lien (facultatif)"
+        type: string
+        required: false
+      button2_label:
+        description: "🔤 Bouton 2 : texte (facultatif)"
         type: string
         required: false
       max_ignores:
@@ -51,14 +67,35 @@ jobs:
           ACTION: ${{ inputs.action }}
           TITLE: ${{ inputs.title }}
           MESSAGE: ${{ inputs.message }}
+          BUTTON1_URL: ${{ inputs.button1_url }}
+          BUTTON1_LABEL: ${{ inputs.button1_label }}
+          BUTTON2_URL: ${{ inputs.button2_url }}
+          BUTTON2_LABEL: ${{ inputs.button2_label }}
           MAX_IGNORES: ${{ inputs.max_ignores }}
         run: |
           node <<'NODE'
           const { initializeApp, cert } = require("firebase-admin/app");
           const { getFirestore } = require("firebase-admin/firestore");
 
+          const env = process.env;
+
+          function buttons() {
+            const list = [];
+            for (const n of [1, 2]) {
+              let url = (env[`BUTTON${n}_URL`] || "").trim();
+              const label = (env[`BUTTON${n}_LABEL`] || "").trim();
+              if (!url) {
+                if (label) throw new Error(`Bouton ${n} : il manque le lien.`);
+                continue;
+              }
+              if (!url.includes("://")) url = `https://${url}`;
+              if (!/^https?:\/\/[^\s]+\.[^\s]+$/i.test(url)) throw new Error(`Bouton ${n} : lien invalide.`);
+              list.push({ label, url });
+            }
+            return list;
+          }
+
           async function main() {
-            const env = process.env;
             const off = env.ACTION === "Éteindre le message";
             const message = (env.MESSAGE || "").trim();
             if (!off && !message) throw new Error("Écris un message avant d'envoyer.");
@@ -75,6 +112,7 @@ jobs:
                   id: Date.now(),
                   title: (env.TITLE || "").trim(),
                   message,
+                  buttons: buttons(),
                   max_ignores: Number(env.MAX_IGNORES),
                 },
               });
