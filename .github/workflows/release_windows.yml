@@ -1,0 +1,125 @@
+name: "[04] WINDOWS - Compiler et publier l'installateur"
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_to_github:
+        description: "Publier l'installateur sur H-DEV-243/H-BIBLE-APP"
+        type: boolean
+        default: true
+      notes:
+        description: "Notes de version (facultatif)"
+        type: string
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Build Windows + Installateur H-BIBLE
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout H_BIBLE
+        uses: actions/checkout@v4
+        with:
+          repository: 'H-DEV-243/H_BIBLE'
+          token: ${{ secrets.GH_PRIVATE_TOKEN }}
+          ref: 'main'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.4'
+
+      - name: Cache Flutter packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.LOCALAPPDATA }}\Pub\Cache
+          key: ${{ runner.os }}-pub-flutter-3.50.4-${{ hashFiles('pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pub-flutter-3.50.4-
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Generate Binary Databases
+        run: python scripts/compress_to_bin.py
+
+      - name: Générer le nom de version (Kinshasa)
+        id: get_version
+        shell: pwsh
+        run: |
+          $kinshasa = [System.TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'W. Central Africa Standard Time')
+          $version = "H-B.1.{0:HH}.{0:mm}.{0:ss}.{1}.{2}.{0:yyyy}" -f $kinshasa, $kinshasa.Day, $kinshasa.Month
+          $code = 10084 + [int]"${{ github.run_number }}"
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "VERSION_CODE=$code" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Build Windows Release
+        shell: pwsh
+        run: |
+          flutter build windows --release --build-name="${{ steps.get_version.outputs.VERSION }}" --build-number="${{ steps.get_version.outputs.VERSION_CODE }}"
+
+      - name: Empaqueter l'application et compiler l'installateur H-BIBLE
+        id: installer
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.get_version.outputs.VERSION }}"
+          $assetsDir = "windows\installer\Assets"
+          New-Item -ItemType Directory -Path $assetsDir -Force | Out-Null
+
+          Copy-Item "assets\logo.png" "$assetsDir\logo.png" -Force
+          Copy-Item "windows\runner\resources\app_icon.ico" "$assetsDir\app_icon.ico" -Force
+          Copy-Item "android\app\src\main\res\font\bricolage_grotesque.ttf" "$assetsDir\bricolage_grotesque.ttf" -Force
+          Set-Content -Path "$assetsDir\version.txt" -Value $ver -NoNewline -Encoding UTF8
+
+          $zipPath = "$assetsDir\app.zip"
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath $zipPath -CompressionLevel Optimal
+
+          dotnet build "windows\installer\HBibleSetup.csproj" -c Release -o "build\windows\installer"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Échec de compilation du setup WPF ($LASTEXITCODE)."
+          }
+
+          $built = "build\windows\installer\H-Bible-Setup.exe"
+          $final = "build\windows\installer\H-Bible-Setup-Windows-$ver.exe"
+          if (-not (Test-Path $built)) {
+            throw "Installateur introuvable : $built"
+          }
+          Move-Item -Path $built -Destination $final -Force
+          "INSTALLER_PATH=$final" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Sauvegarder l'installateur en artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: H-Bible-Setup-Windows-${{ steps.get_version.outputs.VERSION }}
+          path: ${{ steps.installer.outputs.INSTALLER_PATH }}
+          retention-days: 90
+
+      - name: Publier sur H-DEV-243/H-BIBLE-APP
+        if: inputs.publish_to_github
+        env:
+          GH_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
+          VERSION: ${{ steps.get_version.outputs.VERSION }}
+          NOTES: ${{ inputs.notes }}
+          INSTALLER: ${{ steps.installer.outputs.INSTALLER_PATH }}
+        shell: pwsh
+        run: |
+          $tag = "windows-v$env:VERSION"
+          $body = if ([string]::IsNullOrWhiteSpace($env:NOTES)) {
+            "Installateur Windows officiel de H-BIBLE ($env:VERSION)."
+          } else {
+            $env:NOTES
+          }
+          gh release create $tag $env:INSTALLER `
+            --repo H-DEV-243/H-BIBLE-APP `
+            --title "H-BIBLE Windows $env:VERSION" `
+            --notes $body

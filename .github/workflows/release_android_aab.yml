@@ -42,7 +42,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
-          flutter-version: '3.50.1'
+          flutter-version: '3.50.4'
 
       - name: Cache Flutter packages
         uses: actions/cache@v4
@@ -51,9 +51,9 @@ jobs:
             ~/.pub-cache/hosted
             ~/.pub-cache/hosted-hashes
             ~/.pub-cache/git
-          key: ${{ runner.os }}-pub-flutter-3.50.1-${{ hashFiles('pubspec.lock') }}
+          key: ${{ runner.os }}-pub-flutter-3.50.4-${{ hashFiles('pubspec.lock') }}
           restore-keys: |
-            ${{ runner.os }}-pub-flutter-3.50.1-
+            ${{ runner.os }}-pub-flutter-3.50.4-
 
       - name: Decode Keystore
         run: |

@@ -12,12 +12,28 @@ on:
         options:
           - "Envoyer le message"
           - "Éteindre le message"
+      badge:
+        description: "🏷️ Badge au-dessus du titre (facultatif, ex: NOUVEAUTÉ, INFO)"
+        type: string
+        required: false
+      icon:
+        description: "✨ Icône en haut du pop-up (facultatif)"
+        type: choice
+        default: "campaign"
+        options:
+          - "campaign"
+          - "new_releases"
+          - "update"
+          - "info"
+          - "favorite"
+          - "warning"
+          - "book"
       title:
-        description: "🏷️ Titre (facultatif)"
+        description: "📌 Titre (facultatif)"
         type: string
         required: false
       message:
-        description: "💬 Message (ses liens seront en gras et cliquables ; \\n = à la ligne)"
+        description: "💬 Message Markdown (**gras**, *italique*, # Titre, - liste, > citation, [texte](lien), \\n = à la ligne)"
         type: string
         required: false
       button1_url:
@@ -65,6 +81,8 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           ACTION: ${{ inputs.action }}
+          BADGE: ${{ inputs.badge }}
+          ICON: ${{ inputs.icon }}
           TITLE: ${{ inputs.title }}
           MESSAGE: ${{ inputs.message }}
           BUTTON1_URL: ${{ inputs.button1_url }}
@@ -106,10 +124,14 @@ jobs:
             if (off) {
               await ref.update({ "announcement.active": false });
             } else {
+              const badge = (env.BADGE || "").trim();
+              const icon = (env.ICON || "").trim();
               await ref.update({
                 announcement: {
                   active: true,
                   id: Date.now(),
+                  ...(badge ? { badge } : {}),
+                  ...(icon && icon !== "campaign" ? { icon } : {}),
                   title: (env.TITLE || "").trim(),
                   message,
                   buttons: buttons(),
