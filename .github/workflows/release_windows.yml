@@ -56,7 +56,7 @@ jobs:
       - name: Generate Binary Databases
         run: python scripts/compress_to_bin.py
 
-      - name: Déterminer le nom de version et le tag cible
+      - name: Déterminer le nom de version et le versionCode croissant
         id: get_version
         env:
           GH_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
@@ -80,7 +80,17 @@ jobs:
             $tag = "v$version"
           }
 
-          $code = 10084 + [int]"${{ github.run_number }}"
+          # Récupérer le plus grand versionCode déjà publié sur H-BIBLE-APP (Android ou Windows) et incrémenter
+          $assetNames = gh api repos/H-DEV-243/H-BIBLE-APP/releases --paginate --jq '.[].assets[].name' 2>$null
+          $maxCode = 10084 + [int]"${{ github.run_number }}" - 1
+          foreach ($name in $assetNames) {
+            if ($name -match '-(\d{5,})\.(apk|exe)$') {
+              $n = [int]$matches[1]
+              if ($n -gt $maxCode) { $maxCode = $n }
+            }
+          }
+          $code = $maxCode + 1
+
           "VERSION=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "TAG=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "VERSION_CODE=$code" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -95,13 +105,14 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ steps.get_version.outputs.VERSION }}"
+          $code = "${{ steps.get_version.outputs.VERSION_CODE }}"
           $assetsDir = "windows\installer\Assets"
           New-Item -ItemType Directory -Path $assetsDir -Force | Out-Null
 
           Copy-Item "assets\logo.png" "$assetsDir\logo.png" -Force
           Copy-Item "windows\runner\resources\app_icon.ico" "$assetsDir\app_icon.ico" -Force
           Copy-Item "android\app\src\main\res\font\bricolage_grotesque.ttf" "$assetsDir\bricolage_grotesque.ttf" -Force
-          Set-Content -Path "$assetsDir\version.txt" -Value $ver -NoNewline -Encoding UTF8
+          Set-Content -Path "$assetsDir\version.txt" -Value "$ver ($code)" -NoNewline -Encoding UTF8
 
           $zipPath = "$assetsDir\app.zip"
           if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
@@ -113,7 +124,7 @@ jobs:
           }
 
           $built = "build\windows\installer\H-Bible-Setup.exe"
-          $final = "build\windows\installer\H-Bible-Setup-Windows-$ver.exe"
+          $final = "build\windows\installer\H-Bible-Setup-Windows-$ver-$code.exe"
           if (-not (Test-Path $built)) {
             throw "Installateur introuvable : $built"
           }
