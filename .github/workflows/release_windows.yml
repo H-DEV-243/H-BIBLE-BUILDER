@@ -7,6 +7,10 @@ on:
         description: "Publier l'installateur sur H-DEV-243/H-BIBLE-APP"
         type: boolean
         default: true
+      target_version:
+        description: "Version/tag cible (vide = nouvelle version, 'latest' = dernière release Android, ou H-B.1....)"
+        type: string
+        required: false
       notes:
         description: "Notes de version (facultatif)"
         type: string
@@ -52,14 +56,33 @@ jobs:
       - name: Generate Binary Databases
         run: python scripts/compress_to_bin.py
 
-      - name: Générer le nom de version (Kinshasa)
+      - name: Déterminer le nom de version et le tag cible
         id: get_version
+        env:
+          GH_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
+          TARGET_VERSION: ${{ inputs.target_version }}
         shell: pwsh
         run: |
-          $kinshasa = [System.TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'W. Central Africa Standard Time')
-          $version = "H-B.1.{0:HH}.{0:mm}.{0:ss}.{1}.{2}.{0:yyyy}" -f $kinshasa, $kinshasa.Day, $kinshasa.Month
+          $target = ("$env:TARGET_VERSION").Trim()
+          $tag = ""
+          $version = ""
+
+          if ($target -eq "latest") {
+            $tag = (gh release view --repo H-DEV-243/H-BIBLE-APP --json tagName --jq ".tagName").Trim()
+            if (-not $tag) { throw "Aucune release trouvée sur H-DEV-243/H-BIBLE-APP." }
+            $version = $tag -replace '^v', ''
+          } elseif (-not [string]::IsNullOrWhiteSpace($target)) {
+            $version = $target -replace '^v', ''
+            $tag = "v$version"
+          } else {
+            $kinshasa = [System.TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'W. Central Africa Standard Time')
+            $version = "H-B.1.{0:HH}.{0:mm}.{0:ss}.{1}.{2}.{0:yyyy}" -f $kinshasa, $kinshasa.Day, $kinshasa.Month
+            $tag = "v$version"
+          }
+
           $code = 10084 + [int]"${{ github.run_number }}"
           "VERSION=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "TAG=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "VERSION_CODE=$code" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Build Windows Release
@@ -109,17 +132,24 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
           VERSION: ${{ steps.get_version.outputs.VERSION }}
+          TAG: ${{ steps.get_version.outputs.TAG }}
           NOTES: ${{ inputs.notes }}
           INSTALLER: ${{ steps.installer.outputs.INSTALLER_PATH }}
         shell: pwsh
         run: |
-          $tag = "windows-v$env:VERSION"
-          $body = if ([string]::IsNullOrWhiteSpace($env:NOTES)) {
-            "Installateur Windows officiel de H-BIBLE ($env:VERSION)."
+          $tag = $env:TAG
+          gh release view $tag --repo H-DEV-243/H-BIBLE-APP 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag existante : ajout de l'installateur Windows aux assets."
+            gh release upload $tag $env:INSTALLER --repo H-DEV-243/H-BIBLE-APP --clobber
           } else {
-            $env:NOTES
+            $body = if ([string]::IsNullOrWhiteSpace($env:NOTES)) {
+              "Installateur Windows officiel de H-BIBLE ($env:VERSION)."
+            } else {
+              $env:NOTES
+            }
+            gh release create $tag $env:INSTALLER `
+              --repo H-DEV-243/H-BIBLE-APP `
+              --title "H-Bible $env:VERSION" `
+              --notes $body
           }
-          gh release create $tag $env:INSTALLER `
-            --repo H-DEV-243/H-BIBLE-APP `
-            --title "H-BIBLE Windows $env:VERSION" `
-            --notes $body
